@@ -8,6 +8,34 @@
 //   sections: [{ h, items: [[headline, more]] }] }; newest first.
 window.BS_WHATSNEW = [
   {
+    version: '1.12.0.0', android: '1.12.0.0', date: '2026-12-11', title: "Boxshelf beta.14 inside, Soundtracks, full box art for PC games, and RetroBat's systems",
+    highlights: [
+      "Boxshelf 1.82 beta.14 merged in: the cleaner Details page, Xbox 360 and PS3 achievements, 17 themes and Kid mode",
+      "Soundtracks: game music from YouTube, with a turntable, playlists and a queue (from Game Library +)",
+      "PC and Custom games get the full Art Studio: front, back, spine and disc",
+      "RetroAchievements: show your Hardcore or your Softcore points",
+      "RetroBat's whole set of systems, more sounds and music, and a Console theme"
+    ],
+    platforms: [
+      "Windows / Linux: everything above. Soundtracks and the PC Art Studio are desktop only.",
+      "Android: beta.14's changes, the Softcore setting, the new systems, sounds and theme."
+    ],
+    sections: [
+      { h: "New", items: [
+        ["Boxshelf 1.82 beta.14", "Everything from Boxshelf's beta.14: the tabbed Details page (Overview, Achievements, Media, Copy), Xbox 360 achievements through Xenia and PS3 trophies through RPCS3, 17 themes, sound packs and Your music, Kid mode, Settings in tabs, + Add to… for shelves, and the PlayStation controller fallback. (T)rustyShelf's own real cases, sorting, box sizes, Epic installs and Steam achievements stay, and Steam achievements now show in the new Achievements tab."],
+        ["Soundtracks", "Quick menu → Soundtracks. Look up a game's soundtrack on YouTube by its name and platform, preview it, and save it with album art. Play it on the turntable, make playlists, queue songs with Play next and carry on where you stopped. It needs the free YouTube helper (yt-dlp), offered the first time. Ported from Game Library + by elfunas1143."],
+        ["Full box art for PC and Custom games", "Details → Box art, or Settings → Box art & media → Art Studio → PC games. Choose the back, spine (the game's logo) and disc as well as the front, from SteamGridDB or a picture of your own; frame the back in its own preview before you apply it. They show on the shelf and in Inspect. Ported from Game Library + by elfunas1143."],
+        ["Hardcore or Softcore points", "Settings → Accounts & services → RetroAchievements → Points shown. Hardcore stays the default; Softcore players can show their own score. From Boxshelf pull request 20."],
+        ["RetroBat's systems", "Every system RetroBat has, with its launch options: PC Engine CD, WonderSwan Color, TeknoParrot, 3DNes, 3DO, Fairchild Channel F and many more."],
+        ["More sounds and music", "Up to eight choices for menu sounds and background music, and three more boot sounds."],
+        ["The Console theme", "Settings → Display → Theme → Console: each shelf gets a backdrop in its console's own colours."]
+      ] },
+      { h: "Fixed", items: [
+        ["The right-hand spine", "Some shelves drew the box's right spine taller than the box (issues 27 and 43). It fits now."]
+      ] }
+    ]
+  },
+  {
     version: '1.11.0.0', android: '1.11.0.0', date: '2026-11-16', title: "Museum rooms, and a Retro TV with its own body and sound",
     highlights: [
       "Museum rooms: a room per maker or per genre, with an Arcade wing, a Computers room and a Reading & media room",

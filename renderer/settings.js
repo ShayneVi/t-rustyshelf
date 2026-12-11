@@ -403,7 +403,8 @@ function build(){
   // (1.80) Box art first: the summary in the heading, Art Studio as the page's first row (with the games that have no cover)
   {g:"Library",id:"art",name:"Box art & manuals",ic:"art",lead:"How your box art looks, what's still missing, and your manuals.",dot:()=>artNoCover()>0?"warn":null,rows:[
     H("Box art",{em:artSummary}),
-    M("Art Studio","art-studio","Each console's shelf style (authentic scans, sharpest HD, one region or special editions), then any game's own mix.","Pick a console to choose how its box art looks, then fine-tune any game.",[
+    M("Art Studio","art-studio","Choose how each console's box art looks or edit an individual game's artwork.",api.pcArtPick?"Choose a console or a PC game to edit its artwork.":"Pick a console to choose how its box art looks, then fine-tune any game.",[
+      M("PC games","pc-art-studio","Choose the artwork for a PC game's box or disc.","Choose a PC game to open its Art Studio.",[{t:"dyn",fn:pcStudioRows}],{when:()=>!!api.pcArtPick}),
       H("Consoles",{em:()=>{const L=Object.values(sJobs).filter(j=>j.state==="run");return L.length?`${L.length} re-fetch${L.length===1?"":"es"} running`:"Box art per console and per game"}}),
       {t:"dyn",fn:studioRows},
       H(""),
@@ -2003,8 +2004,9 @@ function route(page,o){if(!page)return;o=o||{};if(RG_SUB&&RG_SUB[page]&&MORE[RG_
   // Details → Choose manual…: straight to that game's manuals (B: the Manual row, then its console's games, then the Art page)
   if(page==="manualgame"||page==="manualstudio"){goSecId("art");focus="page";rowI=0;if(!api.manualStudio||!o.systemId)return;inMore("art-manuals");sRet=-1;stack=[];
     if(page==="manualgame"&&o.file){stack=[{v:"mgames",sys:o.systemId,i:0,y:0,zone:"grid"}];studio={v:"mpick",sys:o.systemId,file:o.file,title:o.title||"",i:0,y:0};sDirect=studio}else studio={v:"mgames",sys:o.systemId,i:0,y:0};sSig="";return}
+  if(page==="pcartgame"&&o.game&&api.pcArtCandidates){goSecId("art");focus="page";rowI=0;inMore("art-studio");sRet=-1;stack=[];studio=pcArtView(o.game);sDirect=studio;return}
   if(page==="artgame"||page==="artstudio"){goSecId("art");focus="page";rowI=0;if(!api.artStudio||!o.systemId)return;inMore("art-studio");sRet=-1;stack=[];
-    if(page==="artgame"&&o.file){stack=[{v:"games",sys:o.systemId,i:0,y:0,zone:"grid"}];studio={v:"pick",sys:o.systemId,file:o.file,title:o.title||"",part:"front",i:-1,y:0};sDirect=studio}
+    if(page==="artgame"&&o.file){stack=[{v:"games",sys:o.systemId,i:0,y:0,zone:"grid"}];studio={v:"pick",sys:o.systemId,file:o.file,title:o.title||"",part:"front",i:-1,y:0,port:!!o.port};sDirect=studio}
     else studio={v:"games",sys:o.systemId,i:0,y:0};sSig="";return}
   if(consoleList().some(c=>c.id===page)){goSecId("consoles");ci=tileList().findIndex(c=>c.id===page);subRet=0;sub={kind:"console",id:page};rowI=0;focus="page";if(page==="gc"&&api.findIpl&&iplCap())api.findIpl("gc").then(r=>{ipl=r;bump()}).catch(()=>{});return}
   const m=PAGE_MAP[page];if(!m)return;if(m.svc){goSecId("acct");focus="page";rowI=0;subRet=Math.max(0,rowsOf(sec()).findIndex(r=>r.status===m.svc));sub={kind:"svc",id:m.svc};return}const [id,label]=Array.isArray(m)?m:[m];goSecId(id);focus="page";rowI=0;if(label){const is=r=>r.label===label||r.was===label; /* (was: a row a platform renamed keeps its old name for links) */let k=rowsOf(sec()).findIndex(is);
@@ -2029,6 +2031,7 @@ function libTotal(){const m=shelf("gameCounts");if(!m||typeof m!=="object")retur
 // Back was ignored as "already closing". The save is waited for 2.5 s at most and finishes behind; the rescan runs after
 // the close is over, so Settings opened again meanwhile closes as usual
 async function close(){if(closing||!isOpen)return;closing=true;let id=-1,rescan=false,ra=false;
+  if(studio?.backEdit)closePcBackEditor(studio);
   {const P=window.BS_SETPAGES;if(P)for(const k in P)try{P[k].hide&&P[k].hide()}catch{}if(E.cp){E.cp._on=false;E.cp.innerHTML="";E.cp._h=""}} /* (beta.14) the Sound page's previews stop */
   try{if(edit)cancelEdit();active=false;stopPoll();cover(false);
     // a classic page still up over Settings (the companion's Play closes Settings from there): it goes too, or it would
@@ -2101,8 +2104,8 @@ const ck=(sys,file,part)=>sys+"|"+String(file||"").toLowerCase()+"|"+part;
    It holds that page itself: deeper pages come back to the same one, and a page reached another way never matches */
 let sDirect=0,sViewK="",studio=null,stack=[],sRet=0,sInfo=null,sInfoBusy=false,sGames={},sCands={},sJobs={},jobSys={},sBusy={},sEls={},sGeo=null,sSig="",styleT=0;
 const conOf=sys=>sInfo&&sInfo.consoles.find(c=>c.id===sys)||null;
-const conName2=sys=>(conOf(sys)||{}).name||conName(sys);
-const gameOf=(sys,file)=>{const e=sGames[sys];if(!e||!e.list)return null;const f=String(file||"").toLowerCase();return e.list.find(g=>String(g.file).toLowerCase()===f)||null};
+const conName2=sys=>sys==="pc"?"PC":(conOf(sys)||{}).name||conName(sys);
+const gameOf=(sys,file)=>{if(sys==="pc"&&studio?.pcGame?.id===file)return studio.pcGame;const e=sGames[sys];if(!e||!e.list)return null;const f=String(file||"").toLowerCase();return e.list.find(g=>String(g.file).toLowerCase()===f)||null};
 const lockOf=(g,p)=>g&&g.lock&&g.lock[p]||null;
 // frozen: the whole game locked as it is (1.68); isLocked: frozen or any part with a look / picture of its own
 const isFrozen=g=>!!(g&&g.frozen);
@@ -2139,7 +2142,7 @@ function loadGames(sys,quiet){let e=sGames[sys];if(e&&e.busy)return e.busy;if(!e
 let candAsk="";
 function loadCands(sys,file,part,force){const k=ck(sys,file,part);let c=sCands[k];if(c&&(c.busy||(c.list&&!force&&(!c.list.some(x=>!x.thumb&&!x.failed)||(k===candAsk&&!c.list.some(x=>x.stopped&&!x.thumb))))))return;if(!c)c=sCands[k]={list:null};
   candAsk=k;
-  c.busy=Promise.resolve(api.artCandidates({systemId:sys,file,part,fresh:!!force})).then(r=>{c.list=Array.isArray(r&&r.list)?r.list:[];c.pending=!!(r&&r.pending);c.gen=(c.gen||0)+1;c.note=r&&r.index==="missing"?"noindex":r&&r.index==="preparing"?"preparing":(r&&r.note)||"";c.err=null;sortCands(c,sys,file,part)}).catch(x=>{if(candAsk===k)candAsk="";c.err=errMsg(x);c.list=c.list||[];c.sorted=c.sorted||[]})
+  c.busy=Promise.resolve(sys==="pc"?api.pcArtCandidates(file,part):api.artCandidates({systemId:sys,file,part,fresh:!!force})).then(r=>{c.list=Array.isArray(r&&r.list)?r.list:[];c.pending=!!(r&&r.pending);c.gen=(c.gen||0)+1;c.note=r&&r.index==="missing"?"noindex":r&&r.index==="preparing"?"preparing":(r&&r.note)||"";c.err=null;sortCands(c,sys,file,part)}).catch(x=>{if(candAsk===k)candAsk="";c.err=errMsg(x);c.list=c.list||[];c.sorted=c.sorted||[]})
     // a thumbnail that landed before its list did (a cached one can) was held back in c.early: apply it now
     .finally(()=>{c.busy=null;const early=c.early;c.early=null;if(early)early.forEach(onCand);if(isOpen&&studio&&studio.v==="pick")bump()})}
 // best match first for the look this part follows (its own lock, else the shelf style); main's scores rank them
@@ -2148,6 +2151,7 @@ function sortCands(c,sys,file,part){const g=gameOf(sys,file),k=scoreKey(partLook
   c.sorted=c.list.map((x,i)=>[x,i]).sort((a,b)=>((b[0].score&&b[0].score[k])||0)-((a[0].score&&a[0].score[k])||0)||a[1]-b[1]).map(z=>z[0]);
   c.max=Math.max(1,...c.list.map(x=>(x.score&&x.score[k])||0))}
 function studioLoad(){const st=studio;if(!st)return;if(MV[st.v]){msLoad(st);return}if(!sInfo)loadStudio();
+  if(st.pcGame){loadCands(st.sys,st.file,st.part,true);return}
   const e=sGames[st.sys];if(!e||(!e.list&&!e.busy&&!(e.err&&Date.now()-e.errAt<5000))||e.stale)loadGames(st.sys,!!(e&&e.list));
   if(st.v==="pick")loadCands(st.sys,st.file,st.part)}
 // events: a thumbnail (or its size) arrived; a background job moved on
@@ -2229,6 +2233,23 @@ async function cancelJob(id){if(id&&sJobs[id]&&sJobs[id].man){try{await api.manu
 function artNoCover(){if(!sInfo){if(api.artStudio&&isOpen)loadStudio();return 0}return sInfo.consoles.reduce((a,c)=>a+(c.noCover||0),0)}
 function artSummary(){if(!api.artStudio)return "";if(!sInfo){loadStudio();return ""}const C=sInfo.consoles,t=C.reduce((a,c)=>a+(c.total||0),0),n=artNoCover();
   return !t?"":n?`${t-n} of ${t} games have a cover · ${n} without`:`All ${t} games have a cover`}
+let pcArtQuery="";
+const pcArtView=g=>({v:"pick",sys:"pc",file:g.id,title:g.title,part:"front",i:-1,y:0,pcGame:g});
+const pcArtSearch=X("Search PC games","","Type part of a game's title, then press Enter.",{
+  get:()=>pcArtQuery,set:v=>{pcArtQuery=String(v||"").trim()},nosave:true,live:()=>bump(),ns:true
+});
+function pcStudioRows(){
+  const games=shelf("pcArtGames")||[];
+  if(!games.length)return [infoRow("No PC games in your library","")];
+  const q=pcArtQuery.toLocaleLowerCase();
+  const matches=games.filter(g=>g.title.toLocaleLowerCase().includes(q));
+  const rows=matches.slice(0,100).map(g=>A(g.title,"Open","Choose a cover, back, spine or disc.",()=>{
+    const game=shelf("pcArtGame",g.id);if(game)studioOpen(pcArtView(game));
+  },{ns:true}));
+  if(!matches.length)rows.push(infoRow("No matching PC games",""));
+  if(matches.length>100)rows.push(infoRow("Showing the first 100 games","Search by title to narrow the list."));
+  return [pcArtSearch,...rows];
+}
 /* the Art page's rows: one per console */
 // the Art Studio's list ends with the PC games (Steam, Epic, the PC games folder, custom): their covers in a gallery of their own (app.js
 // pcGallery), each with where its cover comes from; consoles first, as before
@@ -2253,7 +2274,7 @@ function studioBack(){if(sDirect&&studio===sDirect){sDirect=0;close();return}pla
     if(studio.v==="games"&&was.file){const L=gamesList(studio),k=L.findIndex(g=>String(g.file).toLowerCase()===String(was.file).toLowerCase());if(k>=0){studio.i=k;studio.zone="grid";studio.reveal=true}}
     sSig="";studioLoad();render();return}
   studio=null;sSig="";rowI=sRet;if(sRet<0){rowI=Math.max(0,rowsOf(sec()).findIndex(r=>r.sys===was.sys))}render()}
-function studioClear(){studio=null;stack=[];sSig="";sViewK=""}
+function studioClear(){if(studio?.backEdit)closePcBackEditor(studio);studio=null;stack=[];sSig="";sViewK=""}
 // (beta.9) an "add an account" card: that service's page in Accounts & services; leaving it (B / Left) comes back to the same
 // game and part, which looks for versions again (after the key is saved, so main sees it)
 let artAcct=null;
@@ -2265,6 +2286,11 @@ function artBackTo(){const a=artAcct;artAcct=null;secDrop();({secI,rowI,sub,subR
   // (only when the key changed: no point asking for the same versions again; a list still on its way is asked again after.
   // beta.12: a ScreenScraper account just set up asks again for the part in view, whichever it is)
   const ssNew=a.ss!==ssAsk()||a.ssUser!==gp("keys.ssUser"),c=sCands[ck(st.sys,st.file,ssNew?st.part:"front")];
+  if(st.pcGame){
+    if(a.sg===sgAsk()&&a.key===gp("keys.steamgriddb"))return;
+    for(const part of PARTS)delete sCands[ck(st.sys,st.file,part)];
+    Promise.resolve(save()).catch(()=>{}).then(()=>{if(studio===st){loadCands(st.sys,st.file,st.part,true);bump()}});return;
+  }
   if(!c||(!ssNew&&(st.part!=="front"||(a.sg===sgAsk()&&a.key===gp("keys.steamgriddb")))))return;
   if(c.busy){c.dirty=true;return}
   c.list=null;Promise.resolve(save()).catch(()=>{}).then(()=>{loadCands(st.sys,st.file,ssNew?st.part:"front",true);if(isOpen)bump()})}
@@ -2526,13 +2552,16 @@ function pkGeo(){const G0=geo(),disc=!!(studio&&studio.part==="disc"&&studio.vie
   return {disc,sets,sp,upL,upT,upH,partsW,pvW,gap,colW,cols,cg,cw,imW,imH,ch,rowH:ch+cg,vpH:G0.h-96-(man?0:TAB_H+TAB_GAP)-(sp?upH+gap:0)}} // (vpH: under the tabs, the header and the filter row; the manual picker has no tabs)
 // each part is either "Shelf style" (auto) or "Your pick" (until the shelf style changes; only "Lock this game" keeps a game as it is)
 function partState(st,g,p){const l=lockOf(g,p),b=sBusy[ck(st.sys,st.file,p)],have=g&&g.art&&g.art[p],fz=isFrozen(g),low=have&&g.low&&g.low[p];
+  if(st.pcGame)return [b?"Working…":have?"In use":"Choose an image",have?"b-ok":"b-miss",""];
   if(b)return [b==="undo"?"Undoing…":b==="own"?"Choose a picture…":"Fetching…",l?"b-lock":"b-ok",l?"Your pick":"Shelf style"];
   if(l)return [(l.look==="exact"?(l.key==="own"||l.key==="chosen"?"Your own picture":l.key==="kept"?"Kept from before":"Picked by you"):`${lookName(l.look)} look`)+(fz?" · game locked":"")+(have?"":" · missing"),"b-lock","Your pick"];
   if(!have)return [fz?"Missing · game locked":"Missing · follows the shelf","b-miss","Shelf style"];
   return [(fz?"Game locked":"Follows the shelf")+(low?" · low-res":""),fz?"b-lock":low?"b-lo":"b-ok","Shelf style"]}
 // after the candidates: what else you can do with the part (and, with nothing found, what to try)
 // the parts list's extra rows: Manual (Manual Studio) after Disc, then the lock switch
-const PK_MAN=PARTS.length,PK_LOCK=()=>PARTS.length+(api.manualStudio?1:0);
+const portInStudio=st=>!!(st&&(st.port||gameOf(st.sys,st.file)?.port));
+const artHasManual=st=>!!api.manualStudio&&!st?.pcGame&&!portInStudio(st);
+const PK_MAN=PARTS.length,PK_LOCK=()=>PARTS.length+(artHasManual(studio)?1:0);
 const ACT_L={own:"My picture…",cut:"Cut from a full box…",undo:"Undo",retry:"Try again",index:"Get LaunchBox art",clearf:"Clear filters",undoset:"Undo set",sgdb:"Add SteamGridDB",sgdbfix:"Fix your SteamGridDB key",ss:"Connect ScreenScraper"};
 const ACT_S={own:"A picture of your own · copied, never moved",cut:"The box opened flat: back, spine and front",undo:"The picture before this one",retry:"Look for versions again",index:"Fronts, backs, full boxes, discs · one-time download, about 110 MB",clearf:"Show every version again",undoset:"All four parts as they were before the set",sgdb:"More front posters, many in HD · free key",sgdbfix:"The key wasn't accepted · no posters until it's fixed",ss:"Every part for most consoles · free account"};
 // (beta.9) an empty "add an account" slot on the Front: SteamGridDB posters show only with the player's own key (Windows only;
@@ -2547,10 +2576,11 @@ function pkList(st,c){
   const L0=c&&c.list?(c.sorted||c.list):[];if(!c||!c.list)return L0;const fk=JSON.stringify(pkF);if(c._fk!==fk||c._fsrc!==L0){c._fk=fk;c._fsrc=L0;c._fl=fltOn()?L0.filter(fltPass):L0}const L=c._fl,A=[];
   /* (beta.12) the LaunchBox card whenever its index isn't built, versions from other sources or not; Try again when nothing came */
   const lbIdx=c.note==="noindex"&&!!api.artBuildIndex;if(lbIdx)A.push({act:"index",key:"act-index"});if(!L.length&&!c.pending&&!lbIdx)A.push({act:"retry",key:"act-x"}); // (not while a source is still answering)
-  const sg=st.part==="front"?sgAsk():"";if(sg)A.push({act:sg,key:"act-sgdb",acct:"steamgriddb"});
-  const ss=ssAsk();if(ss)A.push({act:ss,key:"act-ss",acct:"screenscraper"});
-  if(api.artOwn){A.push({act:"own",key:"act-own"});if(st.part==="spine")A.push({act:"cut",key:"act-cut"})}
-  if(api.artUndo)A.push({act:"undo",key:"act-undo"});
+  if(st.pcGame&&c.err&&L.length)A.push({act:"retry",key:"act-retry"});
+  const sg=!portInStudio(st)&&(st.pcGame||st.part==="front")?sgAsk():"";if(sg)A.push({act:sg,key:"act-sgdb",acct:"steamgriddb"});
+  const ss=st.pcGame?"":ssAsk();if(ss)A.push({act:ss,key:"act-ss",acct:"screenscraper"});
+  if(api.artOwn){A.push({act:"own",key:"act-own"});if(st.part==="spine"&&!st.pcGame)A.push({act:"cut",key:"act-cut"})}
+  if(api.artUndo&&!st.pcGame)A.push({act:"undo",key:"act-undo"});
   if(!L.length&&L0.length)A.length=0,A.push({act:"clearf",key:"act-clearf"}),api.artOwn&&A.push({act:"own",key:"act-own"}); // every version filtered out: Clear filters comes first
   const ak=st.part+"|"+L.length+"|"+(c.note||"")+"|"+(c.gen||0)+"|"+sg+"|"+ss+"|"+!!c.pending;if(c._actK!==ak||c._src!==L){c._actK=ak;c._src=L;c._all=L.concat(A)}return c._all}
 // the frame: parts on the left, the cards in the middle, the case (and the neighbours strip) on the right. Built once per
@@ -2561,13 +2591,21 @@ function pickBuild(st){const g=gameOf(st.sys,st.file);if(st.zone===undefined){st
   sEls={pk:E.bsa.querySelector(".bsa-pk"),flt:E.bsa.querySelector(".bsa-flt"),setsRow:E.bsa.querySelector(".bsa-part.sets"),parts:[...E.bsa.querySelectorAll(".bsa-part:not(.man):not(.sets)")],man:E.bsa.querySelector(".bsa-part.man"),hl:E.bsa.querySelector(".bsa-ghl"),h3:E.bsa.querySelector(".bsa-ch h3"),ch:E.bsa.querySelector(".bsa-ch span"),grid:E.bsa.querySelector(".bsa-cgrid"),cards:new Map(),selI:-1,y:-1,cardsK:null,chl:null,P:caseBuild(E.bsa.querySelector(".bsa-pv"),g?g.title:st.title)};
   // (1.80) the parts as tabs across the top; the picture in use now, small, beside the one you're trying
   sEls.pk.classList.add("ptabs");E.bsa.querySelector(".bsa-pv").insertAdjacentHTML("afterbegin",'<div class="bsa-now"><span>Now</span><div class="im"></div></div>');sEls.now=E.bsa.querySelector(".bsa-now");sEls.tabX=null;
-  sEls.lock=E.bsa.querySelector(".bsa-glock");sEls.lock.onclick=()=>pickInput("y");if(sEls.man)sEls.man.onclick=()=>openManualFromArt();
+  sEls.lock=E.bsa.querySelector(".bsa-glock");
+  if(portInStudio(st)){sEls.man?.remove();sEls.man=null}
+  if(st.pcGame){for(const k of ["lock","man","setsRow"]){sEls[k]?.remove();sEls[k]=null}}
+  else {sEls.lock.onclick=()=>pickInput("y");if(sEls.man)sEls.man.onclick=()=>openManualFromArt()}
   if(sEls.setsRow)sEls.setsRow.onclick=()=>{const s2=studio;s2.view="sets";s2.zone=null;s2.pr=null;s2.i=0;s2.y=0;loadSets(s2.sys,s2.file);render()};
   fadeFix(E.bsa.querySelector(".bsa-cvp"));sEls.parts.forEach((d,r)=>{d.onclick=()=>{studio.zone=null;studio.pr=null;if(studio.view==="sets"){studio.view=null;studio.part=PARTS[r];studio.i=-1;studio.y=0;loadCands(studio.sys,studio.file,studio.part);render();return}pickPart(r-PARTS.indexOf(studio.part))}});
   sEls.P.turn.onclick=()=>{studio.turned=!studio.turned;render()};sEls.P.disc.onclick=()=>{studio.still=!studio.still;render()}; // the case turns / the disc stops on a click
   // next to its neighbours: this game's spine between the games beside it on the shelf (mockup screen 2); only when the
   // canvas is tall enough (not at Extra large)
-  const pv=E.bsa.querySelector(".bsa-pv");if(geo().h>=720){pv.classList.add("nb");pv.insertAdjacentHTML("beforeend",'<div class="bsa-nb"><div class="row"></div><div class="cap">Next to its neighbours</div></div>');sEls.P.nb=pv.querySelector(".bsa-nb");sEls.P.nbRow=sEls.P.nb.firstChild}
+  const pv=E.bsa.querySelector(".bsa-pv");if(!st.pcGame&&geo().h>=720){pv.classList.add("nb");pv.insertAdjacentHTML("beforeend",'<div class="bsa-nb"><div class="row"></div><div class="cap">Next to its neighbours</div></div>');sEls.P.nb=pv.querySelector(".bsa-nb");sEls.P.nbRow=sEls.P.nb.firstChild}
+  if(st.pcGame){
+    pv.insertAdjacentHTML("beforeend",'<button type="button" class="bsa-pc-apply" hidden>Apply artwork</button>');
+    sEls.pcApply=pv.querySelector(".bsa-pc-apply");
+    sEls.pcApply.onclick=()=>pickInput("a");
+  }
   // (beta.12) the Spine page's "Up close" strip across the page: the spine lying flat, as long as the page is wide
   sEls.pk.insertAdjacentHTML("beforeend",'<div class="bsa-up"><span class="k">Up close</span><div class="sl"><div class="rot"></div></div></div>');sEls.up=sEls.pk.querySelector(".bsa-up");sEls.upRot=sEls.up.querySelector(".rot")}
 function pickSig(st){const c=sCands[ck(st.sys,st.file,st.part)];if(st.view==="sets"){const S=sSets[ck(st.sys,st.file,"sets")];return ["sets",!S||!S.list?"w":S.list.length,S&&S.gen||0,S&&S.undo?1:0,S&&S.err?"e":""].join("|")}
@@ -2603,7 +2641,9 @@ function pickFill(st){const c=sCands[ck(st.sys,st.file,st.part)],L=pkList(st,c),
   sEls.cards.forEach((d,i)=>{if(i<i0||i>=i1){d.remove();sEls.cards.delete(i)}});
   for(let i=i0;i<i1;i++){if(sEls.cards.has(i))continue;const x=L[i],d=document.createElement("div");d.className="bsa-card"+(pg.disc?" dk":"")+(x.failed?" failed":"");d._x=x;d.style.cssText=`width:${pg.cw}px;height:${pg.ch}px;transform:translate(${(i%pg.cols)*(pg.cw+pg.cg)}px,${Math.floor(i/pg.cols)*pg.rowH}px)`;
     d.innerHTML=cardHtml(x,pg,st.part,c);if(x.set)setFill(d,x);else if(!x.act)slot(d.querySelector(".im"),x.thumb,cardPh(st.part,x));
-    d.onmouseenter=()=>{if(device==="mouse"&&(studio.i!==i||studio.zone)){studio.i=i;studio.zone=null;render()}};d.onclick=()=>{studio.i=i;studio.zone=null;pickInput("a")};
+    if(st.pcGame&&st.part==="spine"&&x.source==="steamgriddb")d.classList.add("pc-logo");
+    d.onmouseenter=()=>{if(!studio.backEdit&&device==="mouse"&&(studio.i!==i||studio.zone)){studio.i=i;studio.zone=null;render()}};
+    d.onclick=()=>{if(!studio.backEdit){studio.i=i;studio.zone=null;pickInput("a")}};
     sEls.grid.append(d);sEls.cards.set(i,d)}}
 // one card's thumbnail or size arrived: patch just that card
 function patchCard(x){if(!sEls.cards||!studio||studio.v!=="pick"||studio.view==="sets")return;const st=studio,c=sCands[ck(st.sys,st.file,st.part)];if(!c)return;sEls.cards.forEach(d=>{if(d._x!==x)return;
@@ -2638,6 +2678,10 @@ function pickUpdate(st){const g=gameOf(st.sys,st.file),c=sCands[ck(st.sys,st.fil
   const n=L.length,nc=c&&c.list?c.list.length:0;if(sEls.ch){const off=c&&c.note==="offline",idx=c&&c.note==="noindex",prep=c&&c.note==="preparing";const t=c&&c.list?(!nc?(off||c.lost?"couldn't download any of them · check the connection, then Try again":idx?"the LaunchBox index isn't built yet":prep?"getting the LaunchBox index ready…":c.err?c.err:"nothing found for this part yet · use a picture of your own"):n?(c.list.every(x=>x.failed)?"couldn't download any of them · check the connection":c.list.length===1&&c.list[0].source==="current"?"only one source for this game":`${nc} version${nc===1?"":"s"} · best match for the shelf style first${c.note==="noindex"?" · LaunchBox index not built yet":""}`):""):"";
     // (beta.12) a source still answering: the versions so far show at once, more join as they arrive
     const t2=c&&c.list&&c.pending&&!c.err?(nc?`${nc} version${nc===1?"":"s"} so far · still looking…`:"still looking…"):t;if(sEls.ch.textContent!==t2)sEls.ch.textContent=t2}
+  if(st.pcGame&&c?.list&&sEls.ch){
+    const total=c.list.filter(x=>!x.inUse).length;
+    sEls.ch.textContent=c.err||(total?`${total} online version${total===1?"":"s"}`:"No online artwork found for this part");
+  }
   if(onSets&&sEls.ch){const S=sSets[ck(st.sys,st.file,"sets")],n2=S&&S.list?S.list.length:null,t=n2==null?"looking…":n2?`${n2} complete set${n2===1?"":"s"} · A puts all four parts in at once`:"no complete set: pick each part on its own";if(sEls.ch.textContent!==t)sEls.ch.textContent=t}
   else if(fltOn()&&sEls.ch&&c&&c.list&&c.list.length){const nf=c._fl?c._fl.length:0,t=`${nf} of ${c.list.length} versions · filtered`;if(sEls.ch.textContent!==t)sEls.ch.textContent=t}
   if(onMan){const t="Every manual for this game · A opens them";if(sEls.ch.textContent!==t)sEls.ch.textContent=t;if(sEls.h3.textContent!=="Manual")sEls.h3.textContent="Manual"}else{const h=onSets?"Matching sets":PART_L[st.part];if(sEls.h3.textContent!==h)sEls.h3.textContent=h}
@@ -2648,7 +2692,7 @@ function pickUpdate(st){const g=gameOf(st.sys,st.file),c=sCands[ck(st.sys,st.fil
     if(sEls.chl){const t=`translate(${(st.i%pg.cols)*(pg.cw+pg.cg)}px,${r*pg.rowH}px)`;if(sEls.chl._t!==t){sEls.chl._t=t;sEls.chl.style.transform=t}}
     sEls.grid.classList.toggle("still",!!st.still);
     // badges: In use (the one on your shelf now) and Best match (the shelf style's first choice, when it isn't the one in use)
-    const lk=lockOf(g,st.part),best=!fltOn()&&st.view!=="sets"&&L.length>1&&L[0]&&!L[0].act&&!L[0].inUse?L[0]:null;sEls.cards.forEach(d=>{const x=d._x,u=d.querySelector(".use"),t=x.inUse?(lk&&lk.look==="exact"&&lk.key===x.key?"In use · your pick":"In use"):x===best?"Best match":"";if(u.textContent!==t){u.textContent=t;u.classList.toggle("on",!!t);u.classList.toggle("best",x===best&&!x.inUse)}})}
+    const lk=lockOf(g,st.part),best=!st.pcGame&&!fltOn()&&st.view!=="sets"&&L.length>1&&L[0]&&!L[0].act&&!L[0].inUse?L[0]:null;sEls.cards.forEach(d=>{const x=d._x,u=d.querySelector(".use"),t=x.inUse?(lk&&lk.look==="exact"&&lk.key===x.key?"In use · your pick":"In use"):x===best?"Best match":"";if(u.textContent!==t){u.textContent=t;u.classList.toggle("on",!!t);u.classList.toggle("best",x===best&&!x.inUse)}})}
   pickPreview()}
 const hue=s=>[...String(s||"")].reduce((a,c)=>a+c.charCodeAt(0)*7,0)%360;
 const spinePh=g=>`<div class="bsa-ph spine" style="background:hsl(${hue(g.title)},38%,22%)"><span>${esc(g.title)}</span></div>`;
@@ -2663,13 +2707,24 @@ function pickPreview(){const st=studio;if(!st||st.v!=="pick"||!sEls.P)return;
   if(st.view==="sets"){const g=gameOf(st.sys,st.file),S=sSets[ck(st.sys,st.file,"sets")],x=S&&S.list?pkList(st,null)[st.i]:null,art=Object.assign({},g&&g.art||{});
     if(x&&x.set)for(const p of PARTS){const c=x.parts[p];if(c&&c.thumb)art[p]=c.thumb}
     casePaint(sEls.P,art,{turned:st.turned,k:"On your shelf",what:x?(x.act?ACT_L[x.act]:x.label.replace(/ · complete$/,"")):"",why:x&&x.set?`Front, back, spine and disc together${x.same?", back and spine from one full scan":""}. A puts all four in as your picks.`:x&&x.act?ACT_S[x.act]+".":""});nbPaint(st,null);spPaint(st,art);return}const g=gameOf(st.sys,st.file),c=sCands[ck(st.sys,st.file,st.part)],L=pkList(st,c),x0=L[st.i],x=x0&&!x0.act?x0:null;
-  const art=Object.assign({},g&&g.art||{});if(art[st.part])art[st.part]=t360(art[st.part]);if(x&&x.thumb&&!x.inUse)art[st.part]=x.thumb;const lk=lockOf(g,st.part);
+  const art=Object.assign({},g&&g.art||{});if(art[st.part])art[st.part]=t360(art[st.part]);
+  const draft=st.zone!=="parts"&&pcArtDraftFor(st,x0);
+  if(draft)art[st.part]=draft.preview;
+  else if((!st.pcGame||st.part==="front")&&x&&x.thumb&&!x.inUse)art[st.part]=x.thumb;
+  const lk=lockOf(g,st.part);
   if(st.part!=="disc")delete art.disc; // (1.80) the disc stays out of the way of the cover, unless it's the part being chosen
   let why="";if(x){const sz=x.w&&x.h?`${x.w} × ${x.h} `:"",kind=x.kind==="hd"?"HQ picture":x.kind==="clean"?"clean picture":"scan";why=`${sz}${kind} from ${SRC_N[x.source]||x.source}.`;
     why+=x.inUse?(lk&&lk.look==="exact"&&lk.key===x.key?" In use · your pick: auto-fetch leaves it, a shelf style change replaces it unless the game is locked.":" In use now.") :st.i===0&&L.length>1?` Best match for ${lookName(c.look)}.`:"";if(x.edition==="reprint")why+=" Has a reprint banner.";}
   if(x0&&x0.act){why=ACT_S[x0.act]+".";}
   // (1.80) trying another version: the case wears it ("Trying"), and the picture on your shelf now shows small beside it
-  const trying=!!(x&&x.thumb&&!x.inUse&&st.zone!=="parts"),cur=g&&g.art&&g.art[st.part];
+  const trying=!!(draft||((!st.pcGame||st.part==="front")&&x&&x.thumb&&!x.inUse&&st.zone!=="parts")),cur=g&&g.art&&g.art[st.part];
+  if(st.pcGame){
+    const busy=sBusy[ck(st.sys,st.file,st.part)];
+    sEls.pcApply.hidden=!draft;sEls.pcApply.disabled=!!busy;
+    if(busy)why=busy==="preview"?"Preparing the preview…":"Saving artwork…";
+    else if(draft)why="Apply the preview to this game’s artwork.";
+    else if(x)why=x.inUse?"In use now.":st.part==="front"?"Choose this image to apply it.":"Open this image to preview it.";
+  }
   if(sEls.now){sEls.now.classList.toggle("on",trying&&!!cur);if(trying&&cur)slot(sEls.now.querySelector(".im"),t360(cur),"")}
   casePaint(sEls.P,art,{discBig:st.part==="disc",still:!!st.still,spineBig:st.part==="spine"&&!st.turned,turned:st.part==="back"?!st.turned:st.turned,k:trying?`Trying · ${btnLabel("a")} uses it`:"On your shelf",what:x?x.label||"":x0&&x0.act?ACT_L[x0.act]:"",why});nbPaint(st,x);spPaint(st,art)}
 /* (beta.12) the Spine page: the "Up close" strip wears the spine in use (or the one you're trying), and the left column
@@ -2687,11 +2742,147 @@ async function undoSetUI(st){const k=ck(st.sys,st.file,"*");if(sBusy[k]||!api.ar
   try{const r=await api.artUndoSet({systemId:st.sys,file:st.file});if(g){artPatch(g,"front",r&&r.art);if(r&&r.lock)g.lock=r.lock}const S=sSets[ck(st.sys,st.file,"sets")];if(S)S.undo=false;play("back");toast("The four parts are back as they were")}
   catch(e){toast(errMsg(e));play("error")}delete sBusy[k];setDirty(st);afterChange(st.sys,st.file,"*");if(st.i>=pkList(st,null).length)st.i=0;bump()}
 function pickPart(d){const st=studio,n=PARTS.indexOf(st.part)+d;if(n<0||n>=PARTS.length){play("error");return}st.part=PARTS[n];if(st.zone==="parts")st.pr=n;st.i=-1;st.y=0;play("tick",d);loadCands(st.sys,st.file,st.part);render()}
+const pcArtDraftFor=(st,x)=>st.pcGame&&x&&st.draft?.part===st.part&&st.draft.key===x.key?st.draft:null;
+function paintPcBackEditor(edit){
+  const pending=edit.adjusting||edit.requestedPosition!==edit.cropPosition;
+  edit.image.hidden=!edit.preview;
+  if(edit.preview&&edit.image.getAttribute("src")!==edit.preview)edit.image.src=edit.preview;
+  edit.framing.hidden=!edit.cropAxis||!api.pcArtCrop;
+  edit.range.value=edit.requestedPosition;
+  edit.range.disabled=!!edit.saving;
+  edit.apply.disabled=!edit.preview||pending||!!edit.saving;
+  edit.cancel.disabled=!!edit.saving;
+  edit.status.textContent=edit.error||(edit.loading?"Preparing the preview…":edit.saving?"Saving artwork…":pending?"Updating the framing…":"");
+}
+async function openPcBackEditor(st,x){
+  const el=document.createElement("dialog");
+  el.className="bsa-pc-dialog";
+  el.setAttribute("aria-labelledby","bsa-pc-heading");
+  el.innerHTML=`<h2 id="bsa-pc-heading">Adjust back artwork</h2>
+    <img alt="Back artwork preview" hidden>
+    <div class="bsa-pc-framing" hidden>
+      <label for="bsa-pc-position">Image framing</label>
+      <div class="range"><span></span><input id="bsa-pc-position" type="range" min="0" max="100" value="50"><span></span></div>
+    </div>
+    <div class="bsa-pc-status" role="status"></div>
+    <div class="bsa-pc-actions">
+      <button type="button" class="bsa-pc-cancel" autofocus>Cancel</button>
+      <button type="button" class="bsa-pc-apply" disabled>Apply artwork</button>
+    </div>`;
+  const edit=st.backEdit={
+    el,image:el.querySelector("img"),framing:el.querySelector(".bsa-pc-framing"),range:el.querySelector("input"),
+    cancel:el.querySelector(".bsa-pc-cancel"),apply:el.querySelector(".bsa-pc-apply"),status:el.querySelector(".bsa-pc-status"),
+    loading:true,cropPosition:50,requestedPosition:50
+  };
+  st.draft=null;
+  edit.cancel.onclick=()=>pcBackInput("b");
+  edit.apply.onclick=()=>pcBackInput("a");
+  edit.range.oninput=()=>setPcCrop(st,edit,edit.range.valueAsNumber);
+  el.oncancel=e=>{e.preventDefault();pcBackInput("b")};
+  root.append(el);
+  paintPcBackEditor(edit);
+  el.showModal();
+  try{
+    const preview=await api.pcArtPick(st.pcGame.id,"back",x.act==="own"?undefined:x.key);
+    if(st.backEdit!==edit)return;
+    if(!preview){closePcBackEditor(st);return}
+    Object.assign(edit,preview);
+    const [start,end]=edit.framing.querySelectorAll(".range span");
+    start.textContent=edit.cropAxis==="x"?"Left":"Top";
+    end.textContent=edit.cropAxis==="x"?"Right":"Bottom";
+  }catch(e){edit.error=errMsg(e)}
+  finally{
+    if(st.backEdit===edit){edit.loading=false;paintPcBackEditor(edit);if(edit.cropAxis)edit.range.focus();else if(edit.preview)edit.apply.focus()}
+  }
+}
+function closePcBackEditor(st){
+  const edit=st.backEdit;
+  st.backEdit=null;
+  clearTimeout(edit.cropTimer);
+  edit.el.close();
+  edit.el.remove();
+}
+function setPcCrop(st,edit,position){
+  if(edit.framing.hidden||edit.saving)return;
+  edit.requestedPosition=Math.max(0,Math.min(100,position));
+  edit.error="";
+  paintPcBackEditor(edit);
+  if(edit.adjusting||edit.cropTimer)return;
+  edit.cropTimer=setTimeout(()=>{edit.cropTimer=null;updatePcCrop(st,edit)},90);
+}
+async function updatePcCrop(st,edit){
+  if(st.backEdit!==edit||edit.requestedPosition===edit.cropPosition)return;
+  const position=edit.requestedPosition;
+  edit.adjusting=true;
+  try{
+    const r=await api.pcArtCrop(st.pcGame.id,edit.token,position);
+    if(!r)throw new Error("This preview has expired. Choose the image again.");
+    edit.preview=r.preview;
+    edit.cropPosition=position;
+  }catch(e){
+    edit.requestedPosition=edit.cropPosition;
+    edit.error=errMsg(e);
+  }finally{
+    edit.adjusting=false;
+    if(st.backEdit===edit){
+      if(edit.requestedPosition!==edit.cropPosition)updatePcCrop(st,edit);
+      paintPcBackEditor(edit);
+    }
+  }
+}
+async function savePcBackEditor(st,edit){
+  if(edit.apply.disabled)return;
+  edit.saving=true;edit.error="";paintPcBackEditor(edit);
+  try{
+    const url=await api.pcArtSave(st.pcGame.id,"back",edit.token);
+    if(st.backEdit===edit)closePcBackEditor(st);
+    pcArtCommitted(st,"back",url);
+  }catch(e){edit.error=errMsg(e)}
+  finally{if(st.backEdit===edit){edit.saving=false;paintPcBackEditor(edit)}}
+}
+function pcBackInput(a){
+  const st=studio,edit=st.backEdit;
+  if(a==="b"&&!edit.saving)closePcBackEditor(st);
+  else if(a==="a")savePcBackEditor(st,edit);
+  else if(a==="left"||a==="up")setPcCrop(st,edit,edit.requestedPosition-3);
+  else if(a==="right"||a==="down")setPcCrop(st,edit,edit.requestedPosition+3);
+  else if(a==="home"||a==="end")setPcCrop(st,edit,a==="home"?0:100);
+}
+function pcArtCommitted(st,part,url){
+  artPatch(st.pcGame,part,url);st.draft=null;
+  if(studio===st){
+    if(st.part===part){st.i=0;st.y=0}
+    loadCands(st.sys,st.file,part,true);
+    bump();
+  }
+  play("toast");toast(`${PART_L[part]} saved`);
+}
+async function pcArtUse(st,x){
+  const g=st.pcGame,part=st.part,k=ck(st.sys,st.file,part),draft=pcArtDraftFor(st,x);
+  if(sBusy[k]||st.pcArtBusy||st.backEdit||x.inUse)return;
+  if(part==="back"){openPcBackEditor(st,x);return}
+  st.pcArtBusy=true;sBusy[k]=draft||part==="front"?"save":"preview";bump();
+  try {
+    let url;
+    if(part==="front"){
+      const r=await (x.act==="own"?api.pcCoverOwn(g.id):api.pcCoverUse(g.id,x.key));
+      url=r?.art;
+    }else if(draft)url=await api.pcArtSave(g.id,part,draft.token);
+    else {
+      st.draft=null;
+      const r=await api.pcArtPick(g.id,part,x.act==="own"?undefined:x.key);
+      if(r&&studio===st)st.draft={...r,part,key:x.key};
+    }
+    if(url)pcArtCommitted(st,part,url);
+  }catch(e){toast(errMsg(e));play("error")}
+  finally{delete sBusy[k];st.pcArtBusy=false;if(studio===st)bump()}
+}
 async function pickUse(st,x){const k=ck(st.sys,st.file,st.part);if(sBusy[k])return;if(x.inUse){const lk=lockOf(gameOf(st.sys,st.file),st.part);if(lk&&lk.look==="exact"&&lk.key===x.key){toast("Already in use");return}}
   const g=gameOf(st.sys,st.file),c=sCands[k];sBusy[k]="use";play("tick",1);bump();
   try{const r=await api.artUse({systemId:st.sys,file:st.file,part:st.part,key:x.key});artPatch(g,st.part,r&&r.art);if(g){g.lock=g.lock||{};g.lock[st.part]={look:"exact",key:x.key}}if(c)c.list.forEach(z=>z.inUse=z.key===x.key);play("toast");toast(`${PART_L[st.part]}: ${x.label||"this version"} · your pick`)}
   catch(e){toast(errMsg(e));play("error")}delete sBusy[k];loadGames(st.sys,true);bump()}
 function pickInput(a,rep){const st=studio,c=sCands[ck(st.sys,st.file,st.part)],L=pkList(st,c),pg=pkGeo(),g=gameOf(st.sys,st.file);
+  if(st.pcGame&&(a==="x"||a==="y"))return;
   // View / F: the filter row (and back out of it)
   if(a==="flt"){if(rep)return;if(st.zone==="flt"){st.zone=st.fPrev===undefined?"parts":st.fPrev;if(st.zone==="parts")st.pr=prOf(st);play("back");render();return}
     if(st.view==="sets"||!(st.fItems&&st.fItems.length)){toast(st.view==="sets"?"Sets aren't filtered":"Nothing to filter for this part");play("error");return}
@@ -2710,7 +2901,7 @@ function pickInput(a,rep){const st=studio,c=sCands[ck(st.sys,st.file,st.part)],L
   // the parts tabs (zone "parts", 1.80 across the top): left / right change part (Matching sets first, then the Manual and the
   // lock switch at the end), A or down go into the versions, left from the first tab goes to the sidebar
   if(st.zone==="parts"){const r=st.pr!=null?st.pr:PARTS.indexOf(st.part);
-    if(a==="left"||a==="right"){const n=r+(a==="right"?1:-1),lo=SETS_ON()?-1:0;if(n<lo){if(!rep){focus="side";play("tick",-1)}}else if(n>PK_LOCK()){if(!rep)play("error")}else{st.pr=n;
+    if(a==="left"||a==="right"){const n=r+(a==="right"?1:-1),lo=!st.pcGame&&SETS_ON()?-1:0,hi=st.pcGame?PARTS.length-1:PK_LOCK();if(n<lo){if(!rep){focus="side";play("tick",-1)}}else if(n>hi){if(!rep)play("error")}else{st.pr=n;
       if(n===-1){st.view="sets";st.i=0;st.y=0;loadSets(st.sys,st.file)} // Matching sets: the grid shows the sets
       else if(n<PARTS.length&&(PARTS[n]!==st.part||st.view==="sets")){st.view=null;st.part=PARTS[n];st.i=-1;st.y=0;loadCands(st.sys,st.file,st.part)}play("tick",a==="right"?1:-1)}}
     else if((a==="a"||a==="down")&&r===-1){st.zone=null;st.pr=null;st.i=0;play("open")}
@@ -2727,7 +2918,7 @@ function pickInput(a,rep){const st=studio,c=sCands[ck(st.sys,st.file,st.part)],L
   else if(a==="lt"||a==="rt"){st.i=Math.max(0,Math.min(L.length-1,st.i+(a==="rt"?2:-2)*pg.cols))}
   else if(a==="home"||a==="end")st.i=a==="home"?0:L.length-1; // End: the action cards (My picture…, Undo) at the end
   else if(a==="a"&&st.view==="sets"){const x=L[st.i];if(!x)return;if(x.act==="undoset")undoSetUI(st);else if(x.set)useSetUI(st,x);return}
-  else if(a==="a"){const x=L[st.i];if(x&&x.act==="clearf"){fltStep(st,"clear");return}if(x&&x.acct){acctFromArt(st,x.acct);return}if(x&&x.act){const p=st.part;if(x.act==="own"||x.act==="cut")ownPicture(st.sys,st.file,p,x.act==="cut");else if(x.act==="undo")undoPart(st.sys,st.file,p);else if(x.act==="index"){if(!sIndexBusy)buildIndex(st)}else{c.list=null;sSig="";loadCands(st.sys,st.file,p,true);render()}return}
+  else if(a==="a"){const x=L[st.i];if(x&&x.act==="clearf"){fltStep(st,"clear");return}if(x&&x.acct){acctFromArt(st,x.acct);return}if(st.pcGame&&x&&(!x.act||x.act==="own")){pcArtUse(st,x);return}if(x&&x.act){const p=st.part;if(x.act==="own"||x.act==="cut")ownPicture(st.sys,st.file,p,x.act==="cut");else if(x.act==="undo")undoPart(st.sys,st.file,p);else if(x.act==="index"){if(!sIndexBusy)buildIndex(st)}else{c.list=null;sSig="";loadCands(st.sys,st.file,p,true);render()}return}
     if(x&&x.failed){if(c.list.every(z=>z.failed)){c.list=null;sSig="";loadCands(st.sys,st.file,st.part,true);toast("Trying again…");render();return}toast("That one couldn't be downloaded");play("error");return}if(x)pickUse(st,x);return}
   render()}
 
@@ -2963,6 +3154,7 @@ function openManualFromArt(){const st=studio;if(!st||!api.manualStudio)return;st
 /* drawing: header, the view (built once per view, patched on every move), the job pill */
 // long titles: shortened in the crumb (so "› Choose art" stays on screen) and before "· your mix"; the h1 ellipsis does the rest
 function renderStudio(){if(MV[studio.v]){msRender(studio);return}const st=studio,nm=conName2(st.sys),g=st.file?gameOf(st.sys,st.file):null,full=g?g.title:st.title||"",title=truncEnd(full,40);
+  E.title.toggleAttribute("data-game",st.v==="pick");
   const H0={games:[`Box art & manuals  ›  ${nm}`,`${nm} art`,()=>{const e=sGames[st.sys],c=conOf(st.sys),n=e&&e.list?e.list.length:c?c.total:0,lk=e&&e.list?e.list.filter(isLocked).length:c?c.locked:0;const jt=conJobText(st.sys);const nc=e&&e.list?e.list.filter(x=>!(x.art&&x.art.front)).length:0;return `${n} game${n===1?"":"s"}${nc?` · ${nc} without a cover`:""}${lk?` · ${lk} with picks or locked`:""}${jt?" · "+jt:""}`}], /* (1.80: the shelf style is on its pill, not repeated here) */
     style:[`Box art & manuals  ›  ${nm}  ›  Shelf style`,`How should ${nm} look?`,()=>"Pick one. It changes every game except locked ones, your picks too (Lock this game keeps a game as it is). Replaced pictures go to the replaced folder; Undo brings them back."],
     /* (beta.11) under a game's title only the locked notice: the parts and their cards say the rest */
@@ -2986,8 +3178,8 @@ function studioHints(){if(MV[studio.v])return msHints(studio);const st=studio,L=
   else if(st.v==="pick"&&st.zone==="parts"&&st.pr===-1){L.push(H(dirs(0,1),"Part"),H(G("a","Enter"),"Choose a set","a"))}
   else if(st.zone==="parts"){const g=gameOf(st.sys,st.file),sw=st.pr===PK_LOCK(),man=st.pr===PK_MAN&&!sw;L.push(H(dirs(0,1),"Part"),H(G("a","Enter"),sw?(isFrozen(g)?"Unlock game":"Lock game"):man?"Choose manual":"Choose versions","a"));if(!sw&&!man&&st.fItems&&st.fItems.length)L.push(H(G("view","F"),"Filters","flt"));if(lockOf(g,st.part)&&!sw&&!man)L.push(H(G("x","F1"),"Back to shelf style","x"))}
   else{const c=sCands[ck(st.sys,st.file,st.part)],g=gameOf(st.sys,st.file),x=pkList(st,c)[st.i];L.push(H(lbrb,"Part","rb"),H(dirs(1,1),"Versions"));if(st.fItems&&st.fItems.length)L.push(H(G("view","F"),fltOn()?"Filters ·  on":"Filters","flt"));
-    if(x)L.push(H(G("a","Enter"),x.act?ACT_L[x.act]:x.inUse&&lockOf(g,st.part)?"In use":"Use this","a"));
-    if(lockOf(g,st.part))L.push(H(G("x","F1"),"Back to shelf style","x"));if(g)L.push(H(G("y","Del"),isFrozen(g)?"Unlock game":"Lock game","y"))}
+    if(x)L.push(H(G("a","Enter"),st.pcGame&&pcArtDraftFor(st,x)?"Apply artwork":x.act?ACT_L[x.act]:st.pcGame?(x.inUse?"In use":st.part==="front"?"Use this":"Preview"):x.inUse&&lockOf(g,st.part)?"In use":"Use this","a"));
+    if(lockOf(g,st.part))L.push(H(G("x","F1"),"Back to shelf style","x"));if(g&&!st.pcGame)L.push(H(G("y","Del"),isFrozen(g)?"Unlock game":"Lock game","y"))}
   L.push(H(G("b","Esc"),st.v==="pick"&&st.zone!=="parts"?"Parts":"Back","b"));return L.join("")}
 function studioInput(a,rep){const st=studio;if(MV[st.v]){msInput(a,rep);return}
   if(a==="b"&&st.v==="pick"&&st.zone==="flt"){st.zone=st.fPrev===undefined?"parts":st.fPrev;if(st.zone==="parts")st.pr=prOf(st);play("back");render();return} // the filter row → where the cursor was
@@ -3239,7 +3431,7 @@ function renderHints(){const r=curRow(),L=[],R2=[];const H=(ks,label,a,cls)=>`<d
     R2.push(H(device==="pad"?G("view"):kc("Type"),"Search","search"),H(device==="pad"?G("lb")+G("rb"):kc("Tab"),"Section",null,"wide-only"))}
   const html=L.join("")+(R2.length?'<span class="sep"></span>'+R2.join(""):"");
   if(E.hints._h!==html){E.hints._h=html;E.hints.innerHTML=html;E.hints.querySelectorAll(".h[data-a]").forEach(e=>e.onclick=ev=>{ev.stopPropagation();device="mouse";input(e.dataset.a)})}}
-function render(){secDrop();if(!root||!isOpen)return;E.root.classList.toggle("studio",!!studio);
+function render(){secDrop();if(!root||!isOpen)return;E.root.classList.toggle("studio",!!studio);if(!studio)E.title.removeAttribute("data-game");
   E.root.classList.toggle("tgrid",tgrid); /* (beta.14) the open theme grid's highlight (settings.css) */
   {const cp=cpNow();E.root.classList.toggle("cpage",!!cp);if(cp){renderSide();const s=sec();E.crumb.textContent=sub?crumbOf(sub):s.g||"Settings";if(E.title.textContent!==s.name)E.title.textContent=s.name;E.lead.textContent="";
     try{cp.render(E.cp,CP_CTX,focus==="page")}catch(e){console.warn("settings page",e)}renderOsk();renderHints();E.mus.classList.remove("on");return}else if(E.cp&&E.cp._on){E.cp._on=false;E.cp.innerHTML="";E.cp._h="";const P=window.BS_SETPAGES;if(P)for(const k in P)try{P[k].hide&&P[k].hide()}catch{}}}
@@ -3265,6 +3457,7 @@ function musLook(){const st=musStyleNow(),el=E.mus;el.style.setProperty("--mus0"
 /* ---------- one set of actions, from controller, keyboard and mouse ---------- */
 function input(a,rep){
   if(!active)return;
+  if(studio?.backEdit){pcBackInput(a);return}
   if(a!=="a")emuAsk=null;
   if(studio&&focus==="page"&&a==="search"&&studio.v==="pick"){studioInput("flt",rep);return} // View / − / Create: the picker's filters
   if(studio&&focus==="page"&&a!=="search"){studioInput(a,rep);return}
@@ -3334,6 +3527,11 @@ function input(a,rep){
 }
 // keys arrive from app.js while Settings is open (mode "setup")
 function key(e){if(!active){return}
+  if(studio?.backEdit){
+    const a={Escape:"b",Enter:"a",ArrowLeft:"left",ArrowRight:"right",ArrowUp:"up",ArrowDown:"down",Home:"home",End:"end"}[e.key];
+    if(a&&(a!=="a"||e.target.tagName!=="BUTTON")){e.preventDefault();if(!e.repeat||a!=="a")pcBackInput(a)}
+    return;
+  }
   {const ae=document.activeElement;if(ae&&/^(INPUT|TEXTAREA)$/.test(ae.tagName)&&ae.closest&&ae.closest(".bsx")){if(e.key==="Enter"||e.key==="Escape"){e.preventDefault();device="key";input(e.key==="Enter"?"a":"b")}return}} /* (beta.14) typing into a box on a soundpage.js page (Rename) */
   if(focus==="edit"){device="key";if(e.key==="Enter"||e.key==="Tab"){e.preventDefault();const inp=E.list.querySelector(".bss-edit");if(inp&&edit)edit.value=inp.value;commitEdit()}else if(e.key==="Escape"){e.preventDefault();cancelEdit()}return}
   if(device!=="key"){device="key";oskSig=""}

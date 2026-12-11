@@ -31,6 +31,11 @@ is Boxshelf's work, by its author.
 > - **The Console theme**: a backdrop that changes with the shelf, in that console's colours and a motif of its own.
 > - **Spines fixed** (issues 27 and 43): the right-hand spine of cases to the right of the selection no longer sticks out
 >   below its box.
+> - **Boxshelf 1.82.0-beta.14 merged in**: the tabbed Details page, Xbox 360 (Xenia) and PS3 (RPCS3) achievements,
+>   17 themes, sound packs, Kid mode and the rest of beta.14, with (T)rustyShelf's own features kept.
+> - **Hardcore or Softcore points** for RetroAchievements (from Boxshelf pull request 20).
+> - **Soundtracks** and **full box art for PC and Custom games** (back, spine and disc, with a framing preview for the
+>   back), ported from [Game Library +](https://github.com/elfunas1143/game-library-plus) by elfunas1143 (GPL-3.0).
 
 > **This is (T)rustyShelf's source code** (Windows: Electron; Linux: an Electron AppImage; Android: Capacitor, in
 > `android-app\`), released under the [GNU GPL v3.0](LICENSE). Ready-made builds (Windows, Linux, Android) are on

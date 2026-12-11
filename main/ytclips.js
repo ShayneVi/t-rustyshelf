@@ -344,6 +344,19 @@ function searchList(title, sys, sysName) {
   sFlights.set(k, p); p.finally(() => sFlights.delete(k)); return p;
 }
 function search(title, sys, sysName) { return searchList(title, sys, sysName).then(l => l[0] || null); }
+
+exports.soundtrackMetadata = function soundtrackMetadata(url, limit) {
+  const task = sChain.then(async () => {
+    if (!supported() || !helperState().have) throw new Error('Install the YouTube lookup helper from Soundtracks first.');
+    try {
+      const out = await run(['--no-warnings', '--flat-playlist', '--skip-download',
+        '--playlist-end', String(limit), '--dump-single-json', '--', url], 30000);
+      return JSON.parse(out);
+    } catch { throw new Error('YouTube lookup is unavailable. Try again or use a different playlist.'); }
+  });
+  sChain = task.catch(() => {});
+  return task;
+};
 // (beta.11) a clip for a game from the search: the first of up to three results that can be clipped (the one that
 // worked is remembered first). { id, file } or null; stops at a failure that isn't the video's (offline, moved on)
 async function clipFromSearch(title, sys, sysName, o = {}) {
@@ -362,4 +375,4 @@ function size() { try { return fs.readdirSync(clipDir()).filter(n => /\.(mp4|m4a
 function clear() { try { fs.rmSync(clipDir(), { recursive: true, force: true }); } catch {} }
 function status() { const h = helperState(); return { supported: supported(), helper: h.have, getting: !!helperFlight, ...size() }; }
 
-module.exports = { init, supported, status, helperState, getHelper, clip, cached, audio, idOfClip, clear, size, plan, boxes, sidx, gone, search, searchList, clipFromSearch, searchKnown, pickResult, rankResults, looksRight, titleOf, titleKnown, _setRun: f => { run = f; }, _fetch: f => { fetch = f; }, _force: v => { force = !!v; }, _reset: () => { failAt.clear(); asked.clear(); fails = 0; pausedTill = 0; updated = false; wantUpdate = false; sMemo = null; tMemo = null; tFailAt.clear(); } };
+Object.assign(module.exports, { init, supported, status, helperState, getHelper, clip, cached, audio, idOfClip, clear, size, plan, boxes, sidx, gone, search, searchList, clipFromSearch, searchKnown, pickResult, rankResults, looksRight, titleOf, titleKnown, _setRun: f => { run = f; }, _fetch: f => { fetch = f; }, _force: v => { force = !!v; }, _reset: () => { failAt.clear(); asked.clear(); fails = 0; pausedTill = 0; updated = false; wantUpdate = false; sMemo = null; tMemo = null; tFailAt.clear(); } });

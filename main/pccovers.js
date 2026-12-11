@@ -126,7 +126,7 @@ async function options(game) {
     let posters = [];
     try { posters = await o.steamgrid.posters(game.appid ? { appid: game.appid, title: game.title } : { title: game.title, names: [game.title] }, o.match); } catch (e) { o.log('PC cover: SteamGridDB', e.message); }
     const got = await Promise.all(posters.slice(0, 24).map(async (p, i) => ({ p, i, t: await thumb(p.thumbUrl || p.url) })));
-    for (const { p, i, t } of got) { if (!t) continue; const k = 'sg' + i; keys[k] = { url: p.url }; list.push({ key: k, thumb: o.fileUrl(t), source: 'steamgriddb', label: p.styleName ? `SteamGridDB · ${p.styleName}` : 'SteamGridDB', sub: p.author ? 'by ' + p.author : '' }); }
+    for (const { p, i, t } of got) { if (!t) continue; const k = 'sg' + i; keys[k] = { url: p.url }; list.push({ key: k, thumb: o.fileUrl(t), source: 'steamgriddb', label: p.styleName ? `SteamGridDB · ${p.styleName}` : 'SteamGridDB', sub: p.author ? 'by ' + p.author : '', w: p.w, h: p.h }); }
   }
   last.set(id, keys);
   return { list, sgdb, current: !!mine };
@@ -223,4 +223,59 @@ function consolePlat(id) {
   return null;
 }
 
-module.exports = { init, cover, autoCover, fetchAuto, fillMissing, consoleCover, saveConsole, consolePlat, folderCover, options, use, own, reset: id => clear(String(id)) };
+module.exports = { init, cover, autoCover, fetchAuto, fillMissing, consoleCover, saveConsole, consolePlat, folderCover, options, use, own, reset: id => clear(String(id)), parts, savePart, partOptions, downloadPart };
+
+// (Game Library +, elfunas1143) a PC game's own back, spine and disc: data\pc-covers\<part>\<hash>.jpg|png
+const PART_EXT = new Map([['back', 'jpg'], ['spine', 'jpg'], ['disc', 'png']]);
+const partSources = new Map();
+
+async function partOptions(game, part) {
+  if (!PART_EXT.has(part)) throw new Error('Unknown PC art part.');
+  const list = await o.steamgrid.pcArtwork(game, part, o.match);
+  const options = await Promise.all(list.slice(0, 24).map(async image => {
+    const file = await thumb(image.thumb || image.url);
+    if (!file) return null;
+    const key = `sg-${image.id}`;
+    return { key, url: image.url, thumb: o.fileUrl(file), w: image.w, h: image.h, source: 'steamgriddb', label: image.author ? `By ${image.author}` : 'SteamGridDB' };
+  }));
+  const scope = `${game.id}|${part}`, available = options.filter(Boolean);
+  partSources.delete(scope);
+  partSources.set(scope, new Map(available.map(({ key, url }) => [key, url])));
+  if (partSources.size > 50) partSources.delete(partSources.keys().next().value);
+  return available.map(({ url, ...item }) => item);
+}
+
+async function downloadPart(id, part, key) {
+  const url = partSources.get(`${id}|${part}`)?.get(key);
+  if (!url) throw new Error('That version is no longer in the list. Search again.');
+  const data = await o.fetchImage(url);
+  if (!data || !isImg(data)) throw new Error('Could not download that image. Try again.');
+  return data;
+}
+
+function partPath(id, part) {
+  const ext = PART_EXT.get(part);
+  if (!ext) throw new Error('Unknown PC art part.');
+  return path.join(dir(), part, `${sha(id)}.${ext}`);
+}
+
+function parts(id) {
+  return Object.fromEntries([...PART_EXT.keys()].map(part => {
+    const file = partPath(id, part);
+    return [part, isFile(file) ? o.fileUrl(file) : null];
+  }));
+}
+
+async function savePart(id, part, buffer) {
+  const dest = partPath(id, part);
+  await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+  const tmp = `${dest}.${crypto.randomUUID()}.tmp`;
+  try {
+    await fs.promises.writeFile(tmp, buffer);
+    await fs.promises.rename(tmp, dest);
+  } finally {
+    await fs.promises.unlink(tmp).catch(() => {});
+  }
+  return dest;
+}
+

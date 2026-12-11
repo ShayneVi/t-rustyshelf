@@ -409,6 +409,23 @@ body.safe-area #app>#bss{scale:var(--safe-inv,1)}
 .bsa-shadow{width:260px;height:26px;border-radius:50%;background:radial-gradient(rgba(0,0,0,.55),transparent 70%);margin-top:-20px;flex:none}
 .bsa-pv .what{font-size:22px;font-weight:600;margin-top:16px;text-align:center;color:#fff;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:29px}
 .bsa-pv .why{font-size:15px;color:var(--dim);margin-top:6px;text-align:center;line-height:1.5;max-width:440px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.bsa-pc-dialog{width:min(430px,calc(100vw - 32px));max-height:calc(100vh - 32px);box-sizing:border-box;padding:22px 26px;background:#151823;color:var(--ink2);border:1px solid var(--line);border-radius:20px;box-shadow:0 24px 76px #0009;text-align:center;overflow:auto}
+.bsa-pc-dialog::backdrop{background:#080a11b8}
+.bsa-pc-dialog h2{margin:0 0 16px;color:#fff;font-size:22px}
+.bsa-pc-dialog img:not([hidden]){display:block;width:auto;height:min(52vh,460px);max-width:100%;margin:0 auto;object-fit:contain;border-radius:6px}
+.bsa-pc-framing{margin:16px auto 0;max-width:330px;color:var(--ink2);font-size:15px}
+.bsa-pc-framing label{font-weight:600}
+.bsa-pc-framing .range{display:grid;grid-template-columns:48px minmax(0,1fr) 48px;align-items:center;gap:8px;margin-top:6px;color:var(--dim);font-size:13px}
+.bsa-pc-framing .range input{width:100%;margin:0;accent-color:var(--acc);cursor:ew-resize}
+.bsa-pc-framing .range input:focus-visible{outline:2px solid var(--acc);outline-offset:4px;border-radius:8px}
+.bsa-pc-status{margin-top:10px;color:var(--dim);font-size:14px}
+.bsa-pc-status:empty{display:none}
+.bsa-pc-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+.bsa-pc-apply,.bsa-pc-cancel{padding:8px 16px;border:1px solid var(--line);border-radius:10px;font:inherit;font-weight:700;cursor:pointer}
+.bsa-pc-cancel{background:rgba(255,255,255,.07);color:var(--ink2)}
+.bsa-pc-apply{margin-top:12px;background:var(--acc);color:#101217}
+.bsa-pc-actions .bsa-pc-apply{margin:0}
+.bsa-pc-apply:disabled,.bsa-pc-cancel:disabled{opacity:.5;cursor:wait}
 .bsa-ghl{position:absolute;left:0;top:0;right:0;height:76px;border-radius:16px;background:var(--hl);box-shadow:var(--hlRing),var(--hlGlow);transition:transform .14s cubic-bezier(.2,.8,.2,1);pointer-events:none;z-index:0}
 .bsa-card.dk .use{left:auto;right:16px;top:16px}
 /* 1.68: the whole-game lock switch (under the picker's parts list); action cards after the candidates */
@@ -525,6 +542,7 @@ body.bss-reduce .bsa-card.dk.sel .im.disc img{animation:none}
 /* spines: each version lies on its side across the card (spines are ~1:13, upright they'd be a hairline), and the
    preview shows the chosen spine standing up big; X turns back to the whole case */
 .bsa-card .im.sp img{position:absolute;left:50%;top:50%;width:var(--T,76px);height:var(--L,260px);max-width:none;transform:translate(-50%,-50%) rotate(-90deg);object-fit:contain;filter:drop-shadow(0 6px 10px rgba(0,0,0,.55))}
+.bsa-card.pc-logo .im.sp img{width:90%;height:85%;transform:translate(-50%,-50%)}
 .bsa-card .im.sp{background:linear-gradient(180deg,#0b0d16,#121524)}
 .bsa-spinebig{display:none;position:absolute;left:50%;top:50%;width:46px;height:calc(100% - 26px);transform:translate(-50%,-50%);border-radius:3px;overflow:hidden;box-shadow:0 18px 40px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.12);background:#15161c}
 .bsa-spinebig img{width:100%;height:100%;object-fit:fill}

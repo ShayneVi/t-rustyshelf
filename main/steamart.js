@@ -11,7 +11,10 @@ const { isFile } = require('./paths');
 
 let dir = null, infoFile = null, info = {}, log = () => {};
 const tried = new Set();
+const infoRequests = new Map();
 const MONTH = 30 * 864e5, RETRY = 7 * 864e5;
+// Official rating icons from https://www.esrb.org/ratings-guide/.
+const ESRB_ICONS = new Map([['E', 'E'], ['E10', 'E10plus'], ['T', 'T'], ['M', 'M'], ['AO', 'AO']]);
 
 function init(dataDir, logger) {
   dir = path.join(dataDir, 'steam-art'); infoFile = path.join(dataDir, 'steam-info.json'); if (logger) log = logger;
@@ -46,20 +49,50 @@ function recentlyMissed(id) { try { return Date.now() - fs.statSync(missFile(id)
 // Store info in the same shape as the LaunchBox info the console shelves get, plus metacritic
 function gameInfo(appid) {
   const d = info[appid]; if (!d || !d.ok) return null;
-  return { overview: d.overview, release: d.release, year: d.year, dev: d.dev, pub: d.pub, genres: d.genres, metacritic: d.metacritic, shots: d.shots || [], bg: d.bg || null, name: d.name };
+  return { overview: d.overview, release: d.release, year: d.year, dev: d.dev, pub: d.pub, genres: d.genres, esrb: d.esrb, metacritic: d.metacritic, shots: d.shots || [], bg: d.bg || null, name: d.name };
 }
+
+function saveInfo() {
+  try { fs.writeFileSync(infoFile + '.tmp', JSON.stringify(info)); fs.renameSync(infoFile + '.tmp', infoFile); } catch {}
+}
+
+function refreshInfo(appid) {
+  if (!infoRequests.has(appid)) {
+    infoRequests.set(appid, fetchInfo(appid).finally(() => infoRequests.delete(appid)));
+  }
+  return infoRequests.get(appid);
+}
+
+// Refresh old cache entries on demand so they can include North American ratings.
+async function coverInfo(appid) {
+  const id = String(appid || '');
+  if (!/^\d{1,10}$/.test(id)) return null;
+  const old = info[id];
+  if (!old || (old.ok && !old.checkedEsrb) || Date.now() - old.at > (old.ok ? MONTH : RETRY)) {
+    await refreshInfo(id);
+    if (info[id] !== old) saveInfo();
+  }
+  return gameInfo(id);
+}
+
+async function esrbIcon(rating) {
+  const icon = ESRB_ICONS.get(rating);
+  return icon ? fs.promises.readFile(path.join(__dirname, 'esrb', icon + '.svg')) : null;
+}
+
 async function fetchInfo(appid) {
   try {
-    const r = await net.fetch(`https://store.steampowered.com/api/appdetails?appids=${appid}&l=english`, { headers: { 'User-Agent': 'TrustyShelf' }, cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    const r = await net.fetch(`https://store.steampowered.com/api/appdetails?appids=${appid}&cc=us&l=english`, { headers: { 'User-Agent': 'TrustyShelf' }, cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const j = (await r.json())[appid];
-    if (!j || !j.success || !j.data) { info[appid] = { ok: false, at: Date.now() }; return; }
+    if (!j || !j.success || !j.data) { if (!info[appid]?.ok) info[appid] = { ok: false, at: Date.now() }; return; }
     const d = j.data, rel = d.release_date && d.release_date.date || '', y = (/(\d{4})/.exec(rel) || [])[1];
     const iso = (() => { const t = Date.parse(rel); return isNaN(t) ? (y || '') : new Date(t).toISOString().slice(0, 10); })();
-    info[appid] = { ok: true, at: Date.now(), name: d.name, release: iso || undefined, year: y || undefined,
+    const esrb = String(d.ratings?.esrb?.rating || '').trim().toUpperCase().replace(/\+$/, '');
+    info[appid] = { ok: true, at: Date.now(), checkedEsrb: true, name: d.name, release: iso || undefined, year: y || undefined,
       dev: (d.developers || []).join(', ') || undefined, pub: (d.publishers || []).join(', ') || undefined,
       genres: (d.genres || []).map(g => g.description).join('; ') || undefined,
-      metacritic: d.metacritic && d.metacritic.score || undefined,
+      esrb: ESRB_ICONS.has(esrb) ? esrb : undefined, metacritic: d.metacritic?.score,
       overview: String(d.short_description || '').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").slice(0, 1200) || undefined,
       shots: (d.screenshots || []).slice(0, 12).map(s => s.path_full).filter(u => /^https:\/\//.test(u)), bg: /^https:\/\//.test(d.background_raw || '') ? d.background_raw : null };
   } catch (e) { log('steam info', appid, e.message); }
@@ -86,10 +119,10 @@ async function fill(games) {
       else break;
     }
     const old = info[id];
-    if (!old || Date.now() - old.at > (old.ok ? MONTH : RETRY)) { await fetchInfo(id); if (info[id] !== old && info[id].ok) other++; await new Promise(r => setTimeout(r, 350)); } // the store API rate-limits bursts; a failed refresh leaves the old entry, which isn't a change
+    if (!old || Date.now() - old.at > (old.ok ? MONTH : RETRY)) { await refreshInfo(String(id)); if (info[id] !== old && info[id].ok) other++; await new Promise(r => setTimeout(r, 350)); } // the store API rate-limits bursts; a failed refresh leaves the old entry, which isn't a change
   }
-  if (need.length) { try { fs.writeFileSync(infoFile + '.tmp', JSON.stringify(info)); fs.renameSync(infoFile + '.tmp', infoFile); } catch {} } // temp + rename: a cut-off file lost every game's info
+  if (need.length) saveInfo();
   return { covers, other };
 }
 
-module.exports = { init, local, gameInfo, fill };
+module.exports = { init, local, gameInfo, coverInfo, esrbIcon, fill };

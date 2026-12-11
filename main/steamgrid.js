@@ -16,6 +16,7 @@ const TIMEOUT = 8000, MAX_LISTS = 4000, MAX_IDS = 20000;
 // portrait posters only: the Front is a box. 600x900 is Steam's library capsule, 342x482 / 660x930 the older poster sizes.
 // (920x430 wide grids are left out: no part of a box is that shape.)
 const DIMS = ['600x900', '342x482', '660x930'];
+const SQUARE_DIMS = ['512x512', '1024x1024'];
 const STYLES = ['alternate', 'white_logo', 'no_logo', 'material', 'blurred'];
 const STYLE_N = { alternate: 'Alternate', white_logo: 'White logo', no_logo: 'No logo', material: 'Material', blurred: 'Blurred' };
 
@@ -90,18 +91,32 @@ async function gameId(game, match) {
   c.ids[ck] = [id, Date.now()]; cacheSave(); return id;
 }
 // the poster grids of one game (or a Steam app), SteamGridDB's own order (best voted first)
-async function grids(id, appid) {
-  const c = cacheGet(), ck = (appid ? 'steam:' + appid : id) + '|' + DIMS.join(','), hit = c.lists[ck];
+const assetUrl = u => typeof u === 'string' && /^https:\/\/([a-z0-9-]+\.)*steamgriddb\.com\/[^\s"<>]+$/i.test(u) && u.length < 600;
+async function grids(id, appid, dims = DIMS) {
+  const c = cacheGet(), ck = (appid ? 'steam:' + appid : id) + '|' + dims.join(','), hit = c.lists[ck];
   if (hit && Date.now() - hit[0] < LIST_TTL) return hit[1];
-  const q = `?dimensions=${DIMS.join(',')}&styles=${STYLES.join(',')}&nsfw=false&humor=false&epilepsy=false`;
+  const q = `?dimensions=${dims.join(',')}&styles=${STYLES.join(',')}&nsfw=false&humor=false&epilepsy=false`;
   const d = await api((appid ? '/grids/steam/' + appid : '/grids/game/' + id) + q);
   // only what the candidate list needs, checked: an https address on SteamGridDB's CDN, a known size, not NSFW / humour
-  const okUrl = u => typeof u === 'string' && /^https:\/\/([a-z0-9-]+\.)*steamgriddb\.com\/[^\s"<>]+$/i.test(u) && u.length < 600;
-  const list = (Array.isArray(d) ? d : []).filter(g => g && g.id && okUrl(g.url) && !g.nsfw && !g.humor && +g.width > 0 && +g.height > 0 && +g.height >= +g.width)
-    .slice(0, 40).map(g => ({ id: +g.id, url: g.url, thumb: okUrl(g.thumb) ? g.thumb : null, w: +g.width, h: +g.height, style: String(g.style || ''), author: String((g.author && g.author.name) || '').slice(0, 40), score: +g.score || 0, mime: String(g.mime || '') }));
+  const list = (Array.isArray(d) ? d : []).filter(g => g && g.id && assetUrl(g.url) && !g.nsfw && !g.humor && !g.epilepsy && +g.width > 0 && (dims === SQUARE_DIMS ? +g.height === +g.width : +g.height >= +g.width))
+    .slice(0, 40).map(g => ({ id: +g.id, url: g.url, thumb: assetUrl(g.thumb) ? g.thumb : null, w: +g.width, h: +g.height, style: String(g.style || ''), author: String((g.author && g.author.name) || '').slice(0, 40), score: +g.score || 0, mime: String(g.mime || '') }));
   c.lists[ck] = [Date.now(), list]; cacheSave(); return list;
 }
 const extOf = (u, mime) => { const m = /\.(png|jpe?g|webp)(?:$|\?)/i.exec(u); return m ? '.' + m[1].toLowerCase().replace('jpeg', 'jpg') : /png/.test(mime) ? '.png' : /webp/.test(mime) ? '.webp' : '.jpg'; };
+
+async function pcArtwork(game, part, match) {
+  if (!enabled()) return [];
+  const id = await gameId(game, match) || (game.appid && game.title ? await gameId({ title: game.title }, match) : 0);
+  if (!id) return [];
+  if (part === 'disc') return grids(id, null, SQUARE_DIMS);
+  const type = part === 'spine' ? 'logos' : 'heroes';
+  const c = cacheGet(), ck = `${id}|pc-${type}`, hit = c.lists[ck];
+  if (hit && Date.now() - hit[0] < LIST_TTL) return hit[1];
+  const data = await api(`/${type}/game/${id}?types=static&nsfw=false&humor=false&epilepsy=false`);
+  const list = (Array.isArray(data) ? data : []).filter(g => g && g.id && assetUrl(g.url) && !g.nsfw && !g.humor && !g.epilepsy && +g.width > 0 && +g.height > 0)
+    .slice(0, 24).map(g => ({ id: +g.id, url: g.url, thumb: assetUrl(g.thumb) ? g.thumb : null, w: +g.width, h: +g.height, author: String(g.author?.name || '').slice(0, 40) }));
+  c.lists[ck] = [Date.now(), list]; cacheSave(); return list;
+}
 // Art Studio candidates for a game's Front: [{ url, thumbUrl, ext, source:'steamgriddb', w, h, style, author, rank }].
 // Never throws: no key, no match, offline, rate limited or a refused key all mean "nothing from SteamGridDB this time".
 async function posters(game, match) {
@@ -135,4 +150,4 @@ async function test(k) {
   try { await api('/search/autocomplete/' + encodeURIComponent('zelda'), k); if (k === badKey) badKey = ''; return { ok: true }; }
   catch (e) { return { ok: false, error: e.code === 'auth' ? 'not accepted' : e.message }; }
 }
-module.exports = { init, posters, logos, test, enabled, gameId, grids, DIMS, _t: { cacheGet, reset: () => { cache = null; pausedUntil = 0; badKey = ''; }, paused: () => pausedUntil } };
+module.exports = { init, posters, logos, pcArtwork, test, enabled, gameId, grids, DIMS, _t: { cacheGet, reset: () => { cache = null; pausedUntil = 0; badKey = ''; }, paused: () => pausedUntil } };

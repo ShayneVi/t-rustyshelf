@@ -69,6 +69,7 @@ const stOf=g=>{
   }
   return base;
 };
+const hasConsoleArt=g=>!!(g&&(g.kind==="rom"&&g.file||g.artSystem&&g.artFile));
 let allShelves=[];
 // Android (the Thor's small screen): the console bar only lists shelves that have games (plus Home and Apps), with short
 // names, and glides with a transform instead of scrolling (see placePill). Windows keeps every shelf as before.
@@ -1649,21 +1650,27 @@ function bpDone(v){if(!bp)return;const b=bp;bp=null;mode=b.prev;b.el.classList.r
    D-pad move through the grid, A uses, B (Esc) closes; a click or tap uses a tile. The main side keeps the addresses:
    the page sends a game id and an option's key only */
 let cp=null,cpReturn=null;
-async function pcCoverOpen(g,term,batch){if(kidBlock())return;
-  if(!api.pcCoverOptions||cp||bp||(mode!=="browse"&&mode!=="details"))return;
+function cpMount(g,label,batch){
   const el=document.createElement("div");el.className="buildpick coverpick";
-  const card=document.createElement("div");card.className="bp-card";card.setAttribute("role","dialog");card.setAttribute("aria-label","Choose a cover");
-  const t=document.createElement("div");t.className="bp-title";t.textContent=batch?`Choose a cover · ${batch.i+1} of ${batch.list.length}`:"Choose a cover";
+  const card=document.createElement("div");card.className="bp-card";card.setAttribute("role","dialog");card.setAttribute("aria-label",label);
+  const t=document.createElement("div");t.className="bp-title";t.textContent=label;
   const sub=document.createElement("div");sub.className="bp-game";sub.textContent=g.title;
-  const note=document.createElement("div");note.className="cp-note";note.textContent="Looking for covers…";
+  const note=document.createElement("div");note.className="cp-note";note.setAttribute("role","status");
   const grid=document.createElement("div");grid.className="cp-grid";
   const f=document.createElement("div");f.className="bp-foot";f.textContent=`${btnWord("a")} use · ${btnWord("back")} back`;
   card.append(t,sub,note,grid,f);el.append(card);el.addEventListener("click",e=>{if(e.target===el){cpDone();sfx.back()}});document.body.append(el);
   if(batch)f.textContent=`${btnWord("a")} use · ${btnWord("back")} stop`; // (beta.9: going through every custom game's cover)
-  cp={el,grid,note,g,term:term||"",items:[],tiles:[],i:0,prev:mode==="details"?"browse":mode,busy:false,batch:batch||null,advance:false};if(mode==="details")closeDetails(true);mode="cover";
+  cp={el,grid,note,g,items:[],tiles:[],i:0,prev:mode==="details"?"browse":mode,busy:false,batch:batch||null,advance:false};if(mode==="details")closeDetails(true);mode="cover";
   requestAnimationFrame(()=>el.classList.add("on"));sfx.flip();
-  let r=null;try{r=await api.pcCoverOptions(g.id,term||"")}catch(e){if(cp&&cp.g===g)cp.note.textContent=String(e&&e.message||e);r={list:[],sgdb:true,current:false}}
-  if(!cp||cp.g!==g)return;
+  return cp;
+}
+async function pcCoverOpen(g,term,batch){if(kidBlock())return;
+  if(!api.pcCoverOptions||cp||bp||(mode!=="browse"&&mode!=="details"))return;
+  const c=cpMount(g,batch?`Choose a cover · ${batch.i+1} of ${batch.list.length}`:"Choose a cover",batch);
+  c.term=term||"";
+  c.note.textContent="Looking for covers…";
+  let r=null;try{r=await api.pcCoverOptions(g.id,c.term)}catch{r={list:[],sgdb:true,current:false}}
+  if(cp!==c)return;
   // (beta.9) Search by name works without a key too (Steam's store answers it); with no SteamGridDB key, a highlighted slot
   // after the covers says what one adds and opens its page (the picker comes back when Settings closes)
   const items=[...(batch?[{act:"skip",icon:"→",label:"Skip this game",sub:batch.i+1<batch.list.length?"On to the next":"The last one"}]:[]),...(!batch?[{act:"search",icon:"⌕",label:"Search by name…",sub:term?`Now: ${term}`:"Another name to look up"}]:[]),{act:"own",icon:"+",label:"A picture of yours",sub:"JPG, PNG or WebP"},...(r.current?[{act:"reset",icon:"↺",label:"Automatic cover",sub:"Go back to it"}]:[]),
@@ -1674,12 +1681,17 @@ async function pcCoverOpen(g,term,batch){if(kidBlock())return;
     :term?(ns?`Steam's cover${ns===1?"":"s"} for "${term}".${r.sgdb?" SteamGridDB has none.":""}`:`Nothing found for "${term}". Try another name.`)
     :r.sgdb?(ns?"Steam's own cover. SteamGridDB has none for this game.":"SteamGridDB has no covers for this game. Search by name, or use a picture of yours.")
     :ns?"Steam's own cover. For dozens more, add a free SteamGridDB key.":"No cover under this name on Steam. Search by name, use a picture of yours, or add a free SteamGridDB key for dozens more.";
-  cp.items=items;cp.tiles=items.map((it,j)=>{const b=document.createElement("button");b.type="button";b.className="cp-tile";
+  const first=items.findIndex(x=>x.key&&x.key!=="current");cpTiles(items,first>=0?first:0);
+}
+function cpTiles(items,selected=0){
+  const c=cp;
+  c.grid.replaceChildren();
+  c.items=items;c.tiles=items.map((it,j)=>{const b=document.createElement("button");b.type="button";b.className="cp-tile";
     if(it.acct)b.classList.add("acct");
     const im=document.createElement("div");im.className="im";if(it.thumb)im.style.backgroundImage=`url("${String(it.thumb).replace(/"/g,"%22")}")`;else if(it.acct)im.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>';else im.textContent=it.icon||"";
     const l=document.createElement("b");l.textContent=it.label;const s=document.createElement("span");s.textContent=it.sub;b.append(im,l,s);
-    b.addEventListener("click",()=>{if(cp){cp.i=j;cpRender();cpChoose()}});b.addEventListener("pointerenter",()=>{if(cp&&inputMode==="pointer"){cp.i=j;cpRender()}});grid.append(b);return b});
-  const first=items.findIndex(x=>x.key&&x.key!=="current");cp.i=first>=0?first:0;cpRender();
+    b.addEventListener("click",()=>{if(cp===c){c.i=j;cpRender();cpChoose()}});b.addEventListener("pointerenter",()=>{if(cp===c&&inputMode==="pointer"){c.i=j;cpRender()}});c.grid.append(b);return b});
+  c.i=selected;cpRender();
 }
 function cpRender(){if(!cp)return;cp.tiles.forEach((b,j)=>b.classList.toggle("on",j===cp.i));const b=cp.tiles[cp.i];if(b)b.scrollIntoView({block:"nearest"})}
 function cpCols(){const T=cp.tiles;if(T.length<2)return 1;const y=T[0].offsetTop;let n=1;while(n<T.length&&T[n].offsetTop===y)n++;return n}
@@ -1734,6 +1746,22 @@ function holdExitStart(){if(hx||(mode!=="browse"&&mode!=="details"))return;
   requestAnimationFrame(()=>{el.classList.add("on");requestAnimationFrame(()=>el.classList.add("go"))})}
 function holdExitCancel(){if(!hx||hx.done)return;const h=hx;hx=null;clearTimeout(h.t);h.el.classList.remove("go","on");setTimeout(()=>h.el.remove(),260);sfx.back()}
 function holdExitDone(){if(!hx)return;hx.done=true;hx.el.querySelector(".bp-game").textContent="See you soon";hx.el.querySelector(".bp-foot").textContent="";play_("toast");setTimeout(()=>{try{api.quit("lower bar: Exit held")}catch{}},350)}
+
+function pcArtGames(){
+  const games=new Map();
+  for(const sh of allShelves){
+    if(sh.kind==="home")continue;
+    for(const g of sh._base||ownItems(sh)){if(g?.kind==="steam"&&!g.artSystem)games.set(g.id,g)}
+  }
+  return [...games.values()].sort((a,b)=>a.title.localeCompare(b.title,undefined,{sensitivity:"base"}));
+}
+function pcBoxArt(g){
+  if(!api.pcArtCandidates){pcCoverOpen(g);return}
+  if(kidBlock())return;
+  closeDetails(true);
+  Setup.open({page:"pcartgame",game:pcArtStudioGame(g)});
+}
+const pcArtStudioGame=g=>({id:g.id,title:g.title,art:{...g.art,front:frontUrl(g)}});
 /* (beta.9) covers for every custom game at once (Recomps, ports, Quiver's games, programs added by hand or from Playnite:
    they never get an automatic cover, since their names often match an unrelated game). One by one in the picker (A uses,
    Skip moves on, B stops), or the best SteamGridDB match for each in one go, with Undo for that run */
@@ -1756,8 +1784,11 @@ async function pcCoverUndo(){const L=coverUndo;coverUndo=[];for(const id of L){t
 function cpDone(){if(!cp)return;const c=cp;cp=null;mode=c.prev;c.el.classList.remove("on");setTimeout(()=>c.el.remove(),260)
   if(c.gallery)galleryBack=false;else if(galleryBack&&!c.batch){galleryBack=false;setTimeout(()=>pcGallery(),c.changed?1500:350)} // (the gallery again, with the new cover once the shelf has it)
   if(c.batch){const b=c.batch;if(c.advance){b.i++;setTimeout(()=>cpBatchOpen(b),320)}else if(b.done)toast(`New covers for ${b.done} game${b.done===1?"":"s"}`)}} // (beta.9: B stops a batch)
+function cpBack(){
+  cpDone();sfx.back();
+}
 function cpKey(k){if(k==="ArrowLeft")cpMove(-1,0);else if(k==="ArrowRight")cpMove(1,0);else if(k==="ArrowUp")cpMove(0,-1);else if(k==="ArrowDown")cpMove(0,1);
-  else if(k==="Enter"||k===" ")cpChoose();else if(k==="Escape"||k==="Backspace"){cpDone();sfx.back()}else return false;return true}
+  else if(k==="Enter"||k===" ")cpChoose();else if(k==="Escape"||k==="Backspace")cpBack();else return false;return true}
 function bpKey(k){if(k==="ArrowUp")bpMove(-1);else if(k==="ArrowDown")bpMove(1);else if(k==="Enter"||k===" ")bpChoose();else if(k==="Escape"||k==="Backspace")bpDone(null);else return false;return true}
 /* ---------- launching ---------- */
 let launchTimer,runningKind=null;
@@ -2507,7 +2538,7 @@ api.onExited(async info=>{uiCrumb("Back from the game");if(info&&info.watched)st
 function back(){
   if(mode==="sort"){closeSort();return}
   if(mode==="build"){bpDone("");return}
-  if(mode==="cover"){cpDone();sfx.back();return}
+  if(mode==="cover"){cpBack();return}
   if(mode==="achv"){closeAchievements();return}
   if(mode==="boot"){endBoot(true);return}
   if(mode==="customize"){if(!czClosePick())closeCustomize();return}
@@ -2966,6 +2997,7 @@ function qsRows(){const ui=qsUi(),r=qsAch(),g=qsGame(),out=[];
   out.push({id:"ach",icon:QS_I.trophy,lbl:"Trophies",val:()=>!RA.on?"Not connected":r&&r.total?`${r.earned} / ${r.total}`+(RA.profile?` · ${raPts(RA.profile).toLocaleString()} pts`:""):RA.profile?`${raPts(RA.profile).toLocaleString()} points`:"",
     lines:()=>!RA.on?[{k:"note",note:"Sign in once and (T)rustyShelf tracks every unlock."},{k:"go",opts:[["rasetup","Connect RetroAchievements ›"]],big:1}]:[{k:"achinfo",info:1},...(r&&r.total?[{k:"go",opts:[["achg","See this game's achievements ›"]],big:1}]:[])]});
   out.push({id:"mus",icon:QS_I.museum,lbl:"Museum",val:()=>"Walk your collection",go:1});
+  if(api.soundtrackSearch&&!kidOn())out.push({id:"ost",icon:QS_I.vol,lbl:"Soundtracks",val:()=>"Find game music",go:1});
   if(ANDROID)qsAndroidOrder(out,ui); // (0.3.2) the Thor's order: Museum, Art Studio, Trophies first; then the looks, sounds and sorting
   // (beta.10) while box art downloads in the background: the controller's way to its Pause / Resume and Cancel (the card in
   // the corner takes the mouse and touch; the shelf keeps the D-pad)
@@ -3108,7 +3140,7 @@ function qsMoveH(d){qsHoldStop();
   /* (beta.14) → only opens a section in place (Theme, Sounds…); a row that leaves the menu (Settings, the museum, Find…) or does
      something (the update check) waits for A, so moving along the menu never drops you into Settings by accident */
   if(d>0&&x.r.lines&&!qsLeaves(x.r))qsPick();else qsBump(x.el)}
-function qsLeaves(r){if(/^(upd|set|mus|find|studio|cz3d)$/.test(r.id))return true;
+function qsLeaves(r){if(/^(upd|set|mus|ost|find|studio|cz3d)$/.test(r.id))return true;
   if(r.id==="ach"&&RA.on){const g=qsGame(),s=g&&shelfFor(g);return !!(g&&g.kind==="rom"&&raHas(s)&&RA.game.get(s.id+"|"+g.title)!==false)}return false}
 // (beta.4) Quick menu → Updates: A checks the beta page now (not the 6-hour copy); once a newer beta is found, A opens its
 // download page in the browser. Windows only (the update check is the Windows build's)
@@ -3126,6 +3158,7 @@ function qsPick(){const x=qm.rows[qm.r];if(!x)return;const r=x.r;
   if(r.id==="vol"){const v=curVol();setVol(v>0?0:(volPrev||.7));if(curVol()>0)play_("tick",{dir:1});qsSoft();return}
   if(r.id==="set"){qmClose(true);play_("open");Setup.open();return}
   if(r.id==="mus"){qmClose(true);openMuseum();return}
+  if(r.id==="ost"){qmClose(true);pvStop();BS_SOUNDTRACKS.open(Shelf._find.games(),inputMode==="pad");return}
   if(r.id==="find"){qmClose(true);if(window.BS_FIND)BS_FIND.open();return} /* (beta.12) Find a game */
   if(r.id==="ach"&&RA.on){const g=qsGame(),s=g&&shelfFor(g);if(g&&g.kind==="rom"&&raHas(s)&&RA.game.get(s.id+"|"+g.title)!==false){qmClose(true);play_("open");openAchievements();return}} /* (beta.11) signed in, on a console RetroAchievements covers: straight to this game's set, earned or not (the row opens only when there's nothing to show) */
   if(r.id==="studio"){const g=qsGame();qmClose(true);if(g&&ANDROID){play_("panel");Setup.open({page:"artstudio",systemId:shelfFor(g).id});return} /* (Android: the console's whole studio) */if(g)artStudioFor(g);return}
@@ -3176,11 +3209,11 @@ function qsAct(k){const g=qsGame();if(!g)return;
     qm.r=0;qm.sub=0;qm.sr=0;qm.sc=0;qsFill(x,false);play_("tick",{dir:1});qsPaint();return}
   if(k==="det"){qmClose(true);openDetails();return}
   if(k==="hide"){qmClose(true);hideGame(g);return}
-  if(k==="art"){qmClose(true);if(g.kind==="steam"&&api.pcCoverOptions)pcCoverOpen(g);else if(api.artStudio&&g.kind==="rom"&&g.file)artStudioFor(g);else qsChooseArt(g)}} /* (beta.10: a PC game: its cover picker, to choose a front) */ /* Box art: straight to this game in the Art Studio picker (My picture… is there for a file of your own) */
+  if(k==="art"){qmClose(true);if(api.artStudio&&hasConsoleArt(g))artStudioFor(g);else if(g.kind==="steam"&&api.pcCoverOptions)pcBoxArt(g);else qsChooseArt(g)}}
 // Box art: pick an image for this game's front cover (the old one is kept in a "replaced" folder beside the art)
 // One game's Art Studio. The Android build brings its own handheld-sized studio (web-extras/android-studio.js: a row per
 // part, big pictures, the bottom screen as a touch companion); everywhere else it's the Settings picker, as before.
-function artStudioFor(g){if(kidBlock())return;const sh=shelfFor(g);play_("panel");if(window.BS_STUDIO&&BS_STUDIO.open({systemId:sh.id,file:g.file,title:g.title,id:g.id,game:g}))return;Setup.open({page:"artgame",systemId:sh.id,file:g.file,title:g.title})}
+function artStudioFor(g){if(kidBlock())return;const systemId=g.artSystem||shelfFor(g).id,file=g.artFile||g.file;play_("panel");if(window.BS_STUDIO&&BS_STUDIO.open({systemId,file,title:g.title,id:g.id,game:g}))return;Setup.open({page:"artgame",systemId,file,title:g.title,port:!!g.artSystem})}
 /* (beta.14, Windows / Linux, not in Kid mode) + Add to…, for any game (a ROM, a Steam or store game, one added by hand): one
    list of toggles that opens in place, from the quick menu's game buttons or Details' ··· (addFromDetails).
    Favourites (the ♡ it replaced); My shelves (cfg.ui.collections, the ones you pick games for) and + New shelf… (Settings'
@@ -4343,6 +4376,7 @@ api.onShelfMenu&&api.onShelfMenu(d=>{
 });
 addEventListener("keyup",e=>{if(mode==="homemenu"&&api.shelfMenuKey)api.shelfMenuKey(e.key,false)});
 addEventListener("keydown",e=>{
+  if(window.BS_SOUNDTRACKS?.isOpen())return;
   if(mode==="homemenu"){if(!e.repeat||/Arrow/.test(e.key))api.shelfMenuKey(e.key,true);e.preventDefault();return}
   if(mode==="setup"){Setup.key(e);return}
   if(mode==="sort"){setInput("kbd");if(sortKey(e.key))e.preventDefault();return}
@@ -4414,7 +4448,7 @@ addEventListener("keydown",e=>{
 
 /* ---------- pointer ---------- */
 let wheelAcc=0,wheelT=0;
-addEventListener("wheel",e=>{if(mode==="inspect"){e.preventDefault();if(rd.open)rdTurn(e.deltaY>0?1:-1);else ispZoom(e.deltaY<0?1:-1);return}
+addEventListener("wheel",e=>{if(window.BS_SOUNDTRACKS?.isOpen())return;if(mode==="inspect"){e.preventDefault();if(rd.open)rdTurn(e.deltaY>0?1:-1);else ispZoom(e.deltaY<0?1:-1);return}
   if(mode!=="browse"&&mode!=="details")return;if(qm.open)return; /* the quick menu scrolls itself; the shelf behind stays put */if(e.target.closest&&e.target.closest(".details,.settings,.setup"))return;e.preventDefault();wheelAcc+=Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY;const now=performance.now();
   if(Math.abs(wheelAcc)>40&&now-wheelT>70){move(Math.sign(wheelAcc));wheelAcc=0;wheelT=now}},{passive:false});
 // museum: a drag on the room looks left and right (and a little up and down) while the wide view is up
@@ -4669,6 +4703,10 @@ addEventListener("pointerup",()=>{if(wmHand.el)wmHand.el.classList.remove("press
 function pollBody(t){
   let gp=activePad();
   padStatus(gp);if(mode==="homemenu")return;
+  if(window.BS_SOUNDTRACKS?.isOpen()){
+    if(gp){const view=viewOf(gp);if(!document.hidden)BS_SOUNDTRACKS.pad(view,prevBtn,t);for(let i=0;i<view.buttons.length;i++)prevBtn[i]=!!view.buttons[i]?.pressed}
+    return;
+  }
   if((window.BS_PICK&&BS_PICK.isOpen())||(window.BS_THEMES&&BS_THEMES.isOpen())){if(gp)for(let i=0;i<gp.buttons.length;i++)prevBtn[i]=!!(gp.buttons[i]&&gp.buttons[i].pressed);return} /* (beta.12) Linux Game Mode's file browser has the controller; what's held when it closes isn't a new press */
   /* the dimmed screen first, for every screen below: a press lifts it (and does nothing else) under the tour and the Android
      build's own screens too; they used to take the pad before it, so the screen stayed dark there */
@@ -4714,7 +4752,7 @@ function pollBody(t){
     if(!ANDROID)edge(gp,16,()=>{if((mode==="browse"||mode==="details")&&api.openShelfMenu&&cfgInfo&&cfgInfo.config.ui.homeMenu!==false)shelfHome()});
     if(mode==="cover"){
       if(h&&!prevBtn.h){setInput("pad");cpMove(h,0)}if(v&&!prevBtn.v){setInput("pad");cpMove(0,v)}prevBtn.v=!!v;prevBtn.h=!!h;
-      edge(gp,0,()=>cpChoose());edge(gp,1,()=>{cpDone();sfx.back()});return;
+      edge(gp,0,()=>cpChoose());edge(gp,1,cpBack);return;
     }
     if(mode==="build"){
       if(v&&!prevBtn.v){setInput("pad");bpMove(v)}prevBtn.v=!!v;prevBtn.h=!!h;
@@ -5234,11 +5272,10 @@ async function chooseGameEmu(g){if(!g||g.kind!=="rom"||!api.gameEmulator)return;
 // the Details panel's "Box art" button (1.67): opens Settings → Art & manuals straight at this game's mix (front, back,
 // spine and disc looks, Pick exact for any part); B there goes up to the console's games, then the Art page
 (function(){const c=$("dActEnd");if(!c||$("dBoxArt"))return;const b=document.createElement("button");b.className="btn";b.type="button";b.id="dBoxArt";b.textContent="Box art";b.title="Choose this game's box art: front, back, spine and disc";
-  b.addEventListener("click",()=>{const g=curGame();if(g&&g.kind==="steam"&&api.pcCoverOptions){closeDetails(true);pcCoverOpen(g);return}if(!g||g.kind!=="rom"||!api.artStudio)return;if(!ANDROID)closeDetails(true);artStudioFor(g)});c.before(b); /* (beta.11, Windows: Details closes first, so one B from the box art lands on the shelf with the new case in view) */
-  // (beta.9) PC games: the same picker from a button in the main row, beside Play (consoles keep theirs in More)
-  const m=$("dMoreBtn");if(m&&!$("dBoxArtPc")){const p=document.createElement("button");p.className="btn d-ico";p.type="button";p.id="dBoxArtPc";p.hidden=true;p.title="Choose this game's cover";
+  b.addEventListener("click",()=>{const g=curGame();if(!hasConsoleArt(g)||!api.artStudio)return;if(!ANDROID)closeDetails(true);artStudioFor(g)});c.before(b); /* (beta.11, Windows: Details closes first, so one B from the box art lands on the shelf with the new case in view) */
+  const m=$("dMoreBtn");if(m&&!$("dBoxArtPc")){const p=document.createElement("button");p.className="btn d-ico";p.type="button";p.id="dBoxArtPc";p.hidden=true;p.title="Choose this game's box art: front, back, spine and disc";
     p.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 16l5-5 4 4 3-3 4 4"/><path d="M14.5 8.5h.01"/></svg><span>Box art</span>';
-    p.addEventListener("click",()=>{const g=curGame();if(g&&g.kind==="steam"&&api.pcCoverOptions){closeDetails(true);pcCoverOpen(g)}});m.before(p)}})();
+    p.addEventListener("click",()=>{const g=curGame();if(g&&g.kind==="steam"&&api.pcCoverOptions)pcBoxArt(g)});m.before(p)}})();
 // (beta.5) Details → Rename: a console or PC game's own name (Settings' Rename page, so a controller gets the on-screen
 // keyboard); main applies it everywhere it reads games, so box art and manuals are looked up by it too
 (function(){const c=$("dActEnd");if(!c||$("dRename"))return;const b=document.createElement("button");b.className="btn";b.type="button";b.id="dRename";b.textContent="Rename";b.title="Give this game the name you want on your shelf";
@@ -5555,6 +5592,8 @@ window.Shelf={
   reshelf:()=>{reshelfWanted=true}, // (beta.11) Settings → Surprise me / Emulator case: the shelves are rebuilt the moment Settings closes (settingsClosed)
   // (beta.5) Settings → Search for a cover: the picker again for that game, with SteamGridDB's covers for the typed name
   pcCoverSearch:(id,term)=>{const g=allShelves.flatMap(s=>s.items||[]).find(x=>x&&x.id===id);if(g)setTimeout(()=>pcCoverOpen(g,term),350)},
+  pcArtGames:()=>pcArtGames().map(({id,title})=>({id,title})),
+  pcArtGame:id=>{const g=pcArtGames().find(x=>x.id===id);return g&&pcArtStudioGame(g)},
   // (beta.9) Settings → Custom games: covers for every custom game (one by one in the picker, or the best match for each)
   pcCoverBatch:()=>setTimeout(()=>pcCoverBatch(),350),pcGallery:()=>setTimeout(()=>pcGallery(),350),pcArtCount:()=>pcArtCount(), // (Settings → Box art → PC games)
   _exit:{start:()=>holdExitStart(),cancel:()=>holdExitCancel(),open:()=>!!hx}, // (tests)

@@ -12,6 +12,11 @@ wum.onModel(async job => {
       const u = c.toDataURL('image/jpeg', 0.9); c.width = c.height = 0; wum.done(null, [u]); return; }
     const bmp = await createImageBitmap(new Blob([job.data]));
     if (job.mode === 'rebrand') { const r = rebrand(bmp, job); bmp.close(); wum.done(r ? null : 'not rebranded', r ? [r] : []); return; }
+    if (job.mode === 'pcart') {
+      try { wum.done(null, await pcArt(bmp, job)); }
+      finally { bmp.close(); }
+      return;
+    }
     if (job.mode === 'cart') { const r = cart(bmp, job); bmp.close(); wum.done(r ? null : 'no cartridge made', r ? [r] : []); return; }
     if (job.mode === 'back') { const r = await back(bmp, job); bmp.close(); wum.done(r ? null : 'no back made', r ? [r] : []); return; }
     if (job.mode === 'madespine') { const r = await madeSpine(bmp, job); bmp.close(); wum.done(r ? null : 'no spine made', r ? [r] : []); return; }
@@ -26,6 +31,172 @@ wum.onModel(async job => {
     wum.done(null, out);
   } catch (e) { wum.done(String(e && e.message || e), []); }
 });
+
+async function pcArt(image, job) {
+  const band = { bg: '#08090b', fg: '#fff', label: 'PC Game' };
+  const font = 'Segoe UI, Arial, sans-serif';
+  if (job.part === 'spine') {
+    return [await madeSpine(image, { ...job, band, ratio: .07 * .667, pub: job.info?.pub }, image)];
+  }
+
+  const disc = job.part === 'disc';
+  if (disc && image.width !== image.height) {
+    throw new Error(`Choose a square image for the disc. This image is ${image.width} × ${image.height}.`);
+  }
+  const canvas = document.createElement('canvas');
+  const w = canvas.width = 1024, h = canvas.height = disc ? w : 1536;
+  const g = canvas.getContext('2d');
+
+  if (disc) {
+    const r = w / 2;
+    g.save();
+    g.beginPath();
+    g.arc(r, r, r, 0, Math.PI * 2);
+    g.clip();
+    g.drawImage(image, 0, 0, w, h);
+    g.fillStyle = band.bg;
+    g.fillRect(0, h * .71, w, h * .115);
+    g.fillStyle = band.fg;
+    g.font = `900 62px ${font}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('PC GAME', r, h * .7675);
+    g.restore();
+
+    g.globalCompositeOperation = 'destination-out';
+    g.beginPath();
+    g.arc(r, r, r * .22, 0, Math.PI * 2);
+    g.fill();
+    g.globalCompositeOperation = 'source-over';
+    g.beginPath();
+    g.arc(r, r, r * .18, 0, Math.PI * 2);
+    g.strokeStyle = 'rgba(188,198,212,.46)';
+    g.lineWidth = r * .08;
+    g.stroke();
+    return [canvas.toDataURL('image/png')];
+  }
+
+  const scale = Math.max(w / image.width, h / image.height);
+  const width = image.width * scale, height = image.height * scale;
+  const cropAxis = image.width * h > image.height * w ? 'x' : image.width * h < image.height * w ? 'y' : '';
+  const position = (job.position ?? 50) / 100;
+  g.fillStyle = band.bg;
+  g.fillRect(0, 0, w, h);
+  g.drawImage(image, (w - width) * (cropAxis === 'x' ? position : .5),
+    (h - height) * (cropAxis === 'y' ? position : .5), width, height);
+  await pcBackPanel(g, w, h, job, font);
+  return [canvas.toDataURL('image/jpeg', .92), cropAxis];
+}
+
+function pcBackLines(g, text, width, limit) {
+  let rest = String(text || '').replace(/\s+/g, ' ').trim();
+  const lines = [];
+  while (rest && lines.length < limit) {
+    if (g.measureText(rest).width <= width) {
+      lines.push(rest);
+      break;
+    }
+    const last = lines.length === limit - 1;
+    const suffix = last ? '\u2026' : '';
+    let fit = '';
+    for (const char of rest) {
+      if (g.measureText(fit + char + suffix).width > width) break;
+      fit += char;
+    }
+    const space = fit.lastIndexOf(' ');
+    if (space > 0 && rest[fit.length] !== ' ') fit = fit.slice(0, space);
+    if (!fit) break;
+    lines.push(fit.trimEnd() + suffix);
+    rest = rest.slice(fit.length).trimStart();
+  }
+  return lines;
+}
+
+async function pcBackPanel(g, w, h, job, font) {
+  const info = job.info || {};
+  const facts = [
+    ['Release', info.year || info.release],
+    ['Developer', info.dev],
+    ['Publisher', info.pub],
+    ['Genre', info.genres && String(info.genres).replace(/;\s*/g, ', ')]
+  ].filter(([, value]) => value);
+  const margin = 54, width = w - 2 * margin;
+  const score = info.metacritic;
+  const hasScore = Number.isInteger(score) && score >= 0 && score <= 100;
+  const hasRatings = job.esrbIcon || hasScore;
+  const descriptionFont = `400 32px ${font}`;
+  let titleSize = 54, title;
+  do {
+    g.font = `800 ${titleSize}px ${font}`;
+    title = pcBackLines(g, job.title, width, 2);
+    if (!title.at(-1)?.endsWith('\u2026') || titleSize === 40) break;
+    titleSize -= 2;
+  } while (true);
+  g.font = descriptionFont;
+  const description = pcBackLines(g, info.overview, width, 5);
+
+  const panelHeight = 104 + title.length * 62 + (description.length ? 14 + description.length * 42 : 0)
+    + (facts.length ? 20 + facts.length * 40 : 0) + (hasRatings ? 142 : 0);
+  const top = h - panelHeight;
+  g.fillStyle = 'rgba(8,9,11,.92)';
+  g.fillRect(0, top, w, panelHeight);
+  g.textBaseline = 'top';
+  g.fillStyle = '#91b6e5';
+  g.font = `700 24px ${font}`;
+  g.fillText('PC GAME', margin, top + 32);
+  let y = top + 66;
+  g.font = `800 ${titleSize}px ${font}`;
+  g.fillStyle = '#fff';
+  for (const line of title) { g.fillText(line, margin, y); y += 62; }
+  if (description.length) {
+    y += 14;
+    g.font = descriptionFont;
+    g.fillStyle = '#e0e5ed';
+    for (const line of description) { g.fillText(line, margin, y); y += 42; }
+  }
+  if (facts.length) {
+    y += 20;
+    g.font = `500 28px ${font}`;
+    g.fillStyle = '#c0cbda';
+    for (const [label, value] of facts) {
+      const [line] = pcBackLines(g, `${label}: ${value}`, width, 1);
+      g.fillText(line, margin, y);
+      y += 40;
+    }
+  }
+  if (!hasRatings) return;
+
+  g.fillStyle = 'rgba(255,255,255,.24)';
+  g.fillRect(margin, y + 14, width, 2);
+  y += 32;
+  let x = margin;
+  if (job.esrbIcon) {
+    const url = URL.createObjectURL(new Blob([job.esrbIcon], { type: 'image/svg+xml' }));
+    try {
+      const icon = new Image();
+      icon.src = url;
+      await icon.decode();
+      const iconWidth = Math.round(110 * icon.naturalWidth / icon.naturalHeight);
+      g.drawImage(icon, x, y, iconWidth, 110);
+      x += iconWidth + 24;
+    } finally { URL.revokeObjectURL(url); }
+  }
+  if (hasScore) {
+    g.fillStyle = score >= 75 ? '#27733b' : score >= 50 ? '#805b12' : '#9b3029';
+    g.fillRect(x, y + 15, 82, 80);
+    g.fillStyle = '#fff';
+    g.font = `800 40px ${font}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(String(score), x + 41, y + 55);
+    g.textAlign = 'left';
+    g.font = `700 28px ${font}`;
+    g.fillText('Metacritic', x + 99, y + 44);
+    g.font = `400 23px ${font}`;
+    g.fillStyle = '#c0cbda';
+    g.fillText('Out of 100', x + 99, y + 76);
+  }
+}
 
 // A case back made for a game no source has a scanned back of (new consoles above all: hardly any Switch 2 backs are
 // scanned yet). Laid out like a real back: the console's band at the top, a big screenshot (or the game's artwork),
@@ -89,11 +260,11 @@ async function back(front, job) {
 // to bottom. A light logo gets a dark spine tinted with the cover's own colour, a dark one a light spine, so it always
 // reads. job: data (the front), logo (image bytes or null), title, band { bg, fg, label }, ratio (spine width / height),
 // pub (the publisher, printed small at the foot when there's room).
-async function madeSpine(front, job) {
+async function madeSpine(front, job, pickedLogo) {
   const H = 1400, ratio = Math.min(.16, Math.max(.04, +job.ratio || .06)), W = Math.max(48, Math.round(H * ratio));
   const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
   const F = 'Segoe UI, Lexend, Arial, sans-serif', band = job.band || { bg: '#16161b', fg: '#fff', label: '' };
-  let logo = null; try { logo = job.logo ? await createImageBitmap(new Blob([job.logo])) : null; } catch { logo = null; }
+  let logo = pickedLogo || null; try { if (!logo && job.logo) logo = await createImageBitmap(new Blob([job.logo])); } catch { logo = null; }
   // colours read from small copies (a readback-friendly 2D canvas): the cover's average, the logo's brightness and how much of it is ink
   const sample = (img, n) => { const s = document.createElement('canvas'); s.width = n; s.height = n; const x = s.getContext('2d', { willReadFrequently: true }); x.drawImage(img, 0, 0, n, n); return x.getImageData(0, 0, n, n).data; };
   const fd = sample(front, 16); let fr = 0, fg = 0, fb = 0; for (let i = 0; i < fd.length; i += 4) { fr += fd[i]; fg += fd[i + 1]; fb += fd[i + 2]; } const np = fd.length / 4; fr /= np; fg /= np; fb /= np;
@@ -101,7 +272,7 @@ async function madeSpine(front, job) {
   if (logo) { const d = sample(logo, 48); let sum = 0, n = 0; for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; if (a < .5) continue; sum += (.2126 * d[i] + .7152 * d[i + 1] + .0722 * d[i + 2]) / 255; n++; } ink = n / (d.length / 4); light = n ? sum / n > .55 : true;
     // no transparency: a picture, not a logo; a squarish logo (stacked words, a badge) would be tiny across a thin spine:
     // the title in type reads better
-    if (ink > .92 || logo.width / logo.height < 2.4) { logo.close(); logo = null; light = true; } }
+    if (!pickedLogo && (ink > .92 || logo.width / logo.height < 2.4)) { logo.close(); logo = null; light = true; } }
   // the console's own spine colour (job.lightBody: Nintendo, Xbox 360, PS5 are light; PS2 / PS3 / PSP / GameCube dark);
   // a light logo on a light spine gets the dark one, tinted with the cover's colour, so it always reads
   const dark = `rgb(${Math.round(fr * .22 + 10)},${Math.round(fg * .22 + 10)},${Math.round(fb * .22 + 12)})`;
@@ -131,7 +302,7 @@ async function madeSpine(front, job) {
       if (at > 0) { const a = t.slice(0, at), b = t.slice(at + 1); fs = Math.round(W * .3); g.font = `800 ${fs}px ${F}`; while (fs > 8 && Math.max(g.measureText(a).width, g.measureText(b).width) > len) { fs--; g.font = `800 ${fs}px ${F}`; }
         g.fillText(a, x0 + len / 2, W / 2 - fs * .58); g.fillText(b, x0 + len / 2, W / 2 + fs * .62); return; } }
     g.fillText(t, x0 + len / 2, W / 2 + 1); });
-  if (logo) logo.close();
+  if (logo && !pickedLogo) logo.close();
   return c.toDataURL('image/jpeg', .92);
 }
 

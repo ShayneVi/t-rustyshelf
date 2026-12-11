@@ -64,6 +64,7 @@ const emusetup = require('./main/emusetup'); // (beta.7) Set up for me
 const racores = require('./main/racores'); // (beta.7) RetroArch cores downloaded, BIOS files checked
 const previews = require('./main/previews'); // (beta.7) video previews
 const ytclips = require('./main/ytclips'); // (beta.8) console trailers: YouTube trailers kept as short clips
+const soundtracks = require('./main/soundtracks');
 const addgames = require('./main/addgames'); // (beta.7) Add games: several at once, a folder, Playnite
 const x360 = require('./main/x360');
 const n3ds = require('./main/n3ds');
@@ -143,11 +144,14 @@ function openTrailer(url) {
 function ytPage(id, o = {}) {
   const pv = { autoplay: 1, mute: o.muted === false ? 0 : 1, controls: o.preview ? 0 : 1, rel: 0, playsinline: 1, modestbranding: 1, iv_load_policy: 3, disablekb: o.preview ? 1 : 0, fs: o.preview ? 0 : 1, ...(o.preview ? { loop: 1, playlist: id } : {}) };
   const crop = o.preview ? 'top:-60px;height:calc(100% + 120px)' : 'top:0;height:100%';
-  return `<!doctype html><meta charset="utf-8"><title>yt</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}#p{position:absolute;left:0;width:100%;${crop};border:0;opacity:0;transition:opacity .45s ease}#p.on{opacity:1}</style>
+  return `<!doctype html><meta charset="utf-8"><title>yt</title><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}#p{position:absolute;left:0;width:100%;${crop};border:0;opacity:${o.soundtrack ? 1 : 0};transition:opacity .45s ease}#p.on{opacity:1}</style>
 <div id="p"></div><script src="https://www.youtube.com/iframe_api"></script><script>
-function onYouTubeIframeAPIReady(){new YT.Player('p',{videoId:${JSON.stringify(id)},host:'https://www.youtube-nocookie.com',playerVars:${JSON.stringify(pv)},
-events:{onStateChange:function(e){if(e.data===1){document.getElementById('p').className='on';document.title='yt-playing'}},onError:function(){document.title='yt-error'}}})}
-setTimeout(function(){if(document.title==='yt')document.title='yt-error'},15000);</script>`;
+let player, ready=false, failed=false;
+function onYouTubeIframeAPIReady(){player=new YT.Player('p',{videoId:${JSON.stringify(id)},host:'https://www.youtube-nocookie.com',playerVars:${JSON.stringify(pv)},
+events:{onReady:function(){ready=true},onStateChange:function(e){if(e.data===1){document.getElementById('p').className='on';document.title='yt-playing'}},onError:function(){failed=true;document.title='yt-error'}}})}
+window.ostSnapshot=()=>({ready,failed,state:ready?player.getPlayerState():-1,time:ready?player.getCurrentTime():0,duration:ready?player.getDuration():0});
+window.ostControl=(action,value)=>{if(ready){if(action==='play')player.playVideo();else if(action==='pause')player.pauseVideo();else if(action==='seek')player.seekTo(value,true);else if(action==='volume')player.setVolume(value)}};
+setTimeout(function(){if(${o.soundtrack ? '!ready' : "document.title==='yt'"}){failed=true;document.title='yt-error'}},15000);</script>`;
 }
 const ytLoad = (wc, id, o) => wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(ytPage(id, o)), { baseURLForDataURL: 'https://player.trustyshelf.localhost/' });
 // the Details preview: YouTube's player in a view of its own laid over the panel's video box (the renderer sends where);
@@ -278,7 +282,7 @@ function computeRoots() {
   // (beta.14) PS3 trophy pictures: RPCS3's trophy folders (dev_hdd0\home, nothing else of RPCS3's) and packs unpacked from games
   try { const p3 = cfg.systems.ps3 && cfg.systems.ps3.emulator; if (p3) roots.push(path.join(path.dirname(emuPath(p3)), 'dev_hdd0', 'home')); } catch {}
   roots.push(path.join(app.getPath('userData'), 'trophy-packs'));
-  roots.push(path.join(app.getPath('userData'), 'more-shots')); // (beta.14) Details' extra screenshots (main/moreshots.js)
+  roots.push(path.join(app.getPath('userData'), 'soundtracks'), path.join(app.getPath('userData'), 'more-shots')); // (Game Library +: Soundtracks' covers) (beta.14) Details' extra screenshots (main/moreshots.js)
   if (artstudio.cacheDir()) roots.push(artstudio.cacheDir()); // Art Studio's downloaded candidates (the picker's thumbnails)
   if (manualstudio.cacheDir()) roots.push(manualstudio.cacheDir()); // Manual Studio's first-page previews and PDFs (also read by the PDF helper by address)
   if (cfg.steam.path) roots.push(path.join(steamMain || steamRoot(cfg.steam.path) || cfg.steam.path, 'appcache', 'librarycache'), path.join(app.getPath('userData'), 'steam-art')); // Steam's art cache only, not its config files
@@ -770,6 +774,8 @@ async function buildLibrary() {
   }
   let pcShelf = [];
   const boxOn = !!(cfg.pc && cfg.pc.consoleBox); // ((T)rustyShelf) Settings → PC games → Console box art: a PC game in its console box (pcConsoleBoxes)
+  // (Game Library +, elfunas1143) the back, spine and disc chosen for a PC game in Art Studio → PC games: over its console box's
+  const pcParts = id => Object.fromEntries(Object.entries(pccovers.parts(id)).filter(([, u]) => u));
   const boxParts = id => { if (!id) return {}; const b = pccovers.consoleCover(id, 'back'), sp = pccovers.consoleCover(id, 'spine'); return { ...(b ? { back: fileUrl(b) } : {}), ...(sp ? { spine: fileUrl(sp) } : {}) }; }; // (its console box's back and spine)
   // (beta.10) Steam was only looked for in the first-run setup: one installed later, moved, or not found then never showed.
   // While Steam is on and its folder is unset or wrong, look again (once per session) and keep what's found
@@ -789,7 +795,7 @@ async function buildLibrary() {
       const l = steamart.local(g.appid);
       const chosen = pccovers.cover(g.id), box = !chosen && boxOn && pccovers.consoleCover(g.id);
       const cPlat = (box || chosen) ? pccovers.consolePlat(g.id) : null;
-      return { ...g, ...(ownTitle(g.id) ? { title: ownTitle(g.id), fileTitle: g.title } : {}), info: steamart.gameInfo(g.appid), ...(cPlat ? { boxPlat: cPlat } : {}), art: { front: fileUrl(chosen || box || g.art.front || l.front), hero: fileUrl(g.art.hero || l.hero), ...boxParts((box || (chosen && cPlat)) && g.id) } };
+      return { ...g, ...(ownTitle(g.id) ? { title: ownTitle(g.id), fileTitle: g.title } : {}), info: steamart.gameInfo(g.appid), ...(cPlat ? { boxPlat: cPlat } : {}), art: { front: fileUrl(chosen || box || g.art.front || l.front), hero: fileUrl(g.art.hero || l.hero), ...boxParts((box || (chosen && cPlat)) && g.id), ...pcParts(g.id) } };
     });
   }
   // (beta.4) Epic's installs join the PC shelf; Quiver Launcher's apps and games added by hand get the Custom shelf. They
@@ -825,7 +831,7 @@ async function buildLibrary() {
     // (its size: its folder as measured in the background, until then what Epic says it installed (a game can download
     // more itself, MTG Arena does); Steam's games bring their own)
     const sizeBytes = g.installed === false ? 0 : (SIZED_SRC.has(g.source) && g.dir ? dirsize.get(g.dir) : 0) || g.installSize || 0;
-    return { kind: 'steam', source: g.source, id: g.id, title: g.title, ...(MINE_SRC.has(g.source) && g.exe ? { exe: g.exe, ...(g.args ? { args: g.args } : {}) } : {}), ...(g.shelf ? { platform: g.shelf } : {}), ...(g.installed === false ? { installed: false } : {}), ...(sizeBytes ? { sizeBytes } : {}), ...(sid ? { info: steamart.gameInfo(sid) } : {}), ...(cPlat ? { boxPlat: cPlat } : {}), artFrom: (cPlat || box) ? 'console' : chosen ? 'yours' : auto ? 'store' : fCover ? 'folder' : l.front ? 'steam' : '', art: { front: fileUrl(front), hero: fileUrl(l.hero), icon: g.icon || undefined, ...boxParts((box || (chosen && cPlat)) && g.id) } }; };
+    return { kind: 'steam', source: g.source, id: g.id, title: g.title, ...(MINE_SRC.has(g.source) && g.exe ? { exe: g.exe, ...(g.args ? { args: g.args } : {}) } : {}), ...(g.shelf ? { platform: g.shelf } : {}), ...(g.installed === false ? { installed: false } : {}), ...(sizeBytes ? { sizeBytes } : {}), ...(sid ? { info: steamart.gameInfo(sid) } : {}), ...(cPlat ? { boxPlat: cPlat } : {}), artFrom: (cPlat || box) ? 'console' : chosen ? 'yours' : auto ? 'store' : fCover ? 'folder' : l.front ? 'steam' : '', art: { front: fileUrl(front), hero: fileUrl(l.hero), icon: g.icon || undefined, ...boxParts((box || (chosen && cPlat)) && g.id), ...pcParts(g.id) } }; };
   pcAutoCovers([...epic, ...mine]);
   // (beta.10) a game added by hand can be moved to the PC shelf (Settings → Custom games → the game → Shelf); (supalii's
   // fork) or to a console's shelf, beside its ROMs: it's still started as its own program, not through the emulator. A
@@ -2361,7 +2367,7 @@ handle('epic:cancel', () => linuxpc.epicCancel());
 handle('epic:uninstall', async ({ appName } = {}) => { if (launcher.isRunning()) throw new Error('Close the running game first.'); const r = await linuxpc.epicUninstall(legendaryOf(), String(appName || '')); if (alive()) win.webContents.send('library:changed', { epic: 1 }); return r; });
 handle('epic:job', () => linuxpc.epicJob());
 // (beta.5) a PC game's cover picker (main/pccovers.js): the page names the game by id and an option by key only
-const pcLookup = id => { id = String(id || ''); const m = /^steam-(\d{1,10})$/.exec(id); if (m) return { id, appid: m[1], title: '' }; const g = pcgames.byId(id); return g ? { id, title: g.title } : null; };
+const pcLookup = id => { id = String(id || ''); const m = /^steam-(\d{1,10})$/.exec(id); if (m) return { id, appid: m[1], title: '' }; const g = pcgames.byId(id); return g ? { id, title: g.title, source: g.source, shelf: g.shelf } : null; };
 const pcGameOf = id => { const g = pcLookup(id); if (!g) throw new Error("That game isn't on the shelf any more."); return g; };
 let pcCoverT = 0; // (beta.9: one shelf refresh for a run of covers, not one per cover)
 // (beta.12) a chosen cover gets a new address each time (the same file name used to give the same bsfile:// address, so
@@ -2374,14 +2380,100 @@ const pcCoverChanged = id => { pcCoverBump(id); scanCfg = null; clearTimeout(pcC
 handle('pccover:missing', () => pcgames.all().filter(g => (g.source === 'custom' || g.source === 'quiver') && !pccovers.cover(g.id)).map(g => ({ id: g.id, title: g.title, source: g.source })));
 handle('pccover:options', ({ id, term }) => { const g = pcGameOf(id), t = String(term || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   return pccovers.options(t ? { id: g.id, title: t, term: true } : g); }); // (beta.5: term = Search by name, a title instead of the game's own / its Steam app)
-handle('pccover:use', async ({ id, key }) => { pcGameOf(id); await pccovers.use(id, key); pcCoverChanged(id); return { ok: true }; });
+handle('pccover:use', async ({ id, key }) => { pcGameOf(id); const dest = await pccovers.use(id, key); pcCoverChanged(id); return { ok: true, art: fileUrl(dest) }; });
 handle('pccover:own', async ({ id }) => {
   pcGameOf(id);
   const r = await openDialog(alive() ? win : undefined, { title: 'Choose a cover', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: ['jpg', 'jpeg', 'png', 'webp'] }] });
   if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
-  await pccovers.own(id, r.filePaths[0]); pcCoverChanged(id); return { ok: true };
+  const dest = await pccovers.own(id, r.filePaths[0]); pcCoverChanged(id); return { ok: true, art: fileUrl(dest) };
 });
 handle('pccover:reset', ({ id }) => { pcGameOf(id); pccovers.reset(id); pcCoverChanged(); return { ok: true }; });
+
+const PC_ART = new Map([['back', 'Choose a picture for the back'], ['spine', 'Choose the game logo'], ['disc', 'Choose a square picture for the disc']]);
+let pcArtDraft;
+async function renderPcArtDraft(draft, job, position = 50) {
+  const result = await helperJob('img-tools.html', async () => ({ ...job, position }), 30000, false, 'pcart');
+  if (pcArtDraft !== draft) return null;
+  const [preview, cropAxis] = result.pages;
+  const prefix = draft.part === 'disc' ? 'data:image/png;base64,' : 'data:image/jpeg;base64,';
+  if (!preview || !preview.startsWith(prefix)) throw new Error(result.err || 'Could not make a preview.');
+  draft.buffer = Buffer.from(preview.slice(prefix.length), 'base64');
+  if (cropAxis) draft.cropJob = job;
+  return { token: draft.token, preview, cropAxis };
+}
+async function pcArtGame(id) {
+  if (!pcLookup(id)) await scanOnce();
+  const g = pcGameOf(id);
+  const shelves = lastLib || await scanOnce();
+  const games = shelves.flatMap(s => s.games || []).filter(game => game.id === g.id);
+  const scanned = games.find(game => !game.artSystem) || games[0];
+  const originalTitle = g.title || scanned?.fileTitle || scanned?.title || '';
+  return { ...g, originalTitle, title: ownTitle(g.id) || scanned?.title || originalTitle || 'PC Game', art: scanned?.artSystem ? {} : scanned?.art || {} };
+}
+handle('pcart:candidates', async ({ id, part }) => {
+  const g = await pcArtGame(id);
+  let list;
+  if (part === 'front') {
+    const result = await pccovers.options(g);
+    list = result.list.filter(item => item.key !== 'current');
+  } else list = await pccovers.partOptions(g, part);
+  const current = (part === 'front' ? fileUrl(pccovers.cover(g.id)) : pccovers.parts(g.id)[part]) || g.art[part];
+  if (current) list.unshift({ key: 'current', source: 'current', label: 'In use', thumb: current, inUse: true });
+  return { list };
+});
+handle('pcart:pick', async ({ id, part, key }) => {
+  const title = PC_ART.get(part);
+  if (!title) throw new Error('Unknown PC art part.');
+  const g = await pcArtGame(id);
+  const draft = pcArtDraft = { id: g.id, part, token: crypto.randomUUID() };
+  let data;
+  if (key) data = await pccovers.downloadPart(g.id, part, key);
+  else {
+    const r = await openDialog(alive() ? win : undefined, { title, properties: ['openFile'], filters: [{ name: 'Pictures', extensions: ['jpg', 'jpeg', 'png', 'webp'] }] });
+    const file = r.filePaths && r.filePaths[0];
+    if (r.canceled || !file || pcArtDraft !== draft) return null;
+    const stat = await fs.promises.stat(file);
+    if (!stat.isFile() || stat.size > 25e6) throw new Error('Choose an image under 25 MB.');
+    data = await fs.promises.readFile(file);
+  }
+  if (pcArtDraft !== draft) return null;
+  if (data.length > 25e6 || !require('./main/imgcheck').isImageBuf(data)) throw new Error('Choose a valid JPG, PNG or WebP image under 25 MB.');
+  let sid = g.appid || (STORE_SRC.has(g.source) ? pcgames.steamIdOf(g.originalTitle) : null);
+  if (part === 'back' && !sid && g.originalTitle) {
+    const matches = await pcgames.steamSearch(g.originalTitle, true);
+    if (matches.length === 1) sid = matches[0].id;
+  }
+  if (pcArtDraft !== draft) return null;
+  const info = part === 'back' && sid ? await steamart.coverInfo(sid) : sid ? steamart.gameInfo(sid) : null;
+  const esrbIcon = part === 'back' && info?.esrb ? await steamart.esrbIcon(info.esrb) : null;
+  if (pcArtDraft !== draft) return null;
+  return renderPcArtDraft(draft, { mode: 'pcart', part, data: new Uint8Array(data.buffer, data.byteOffset, data.length), title: g.title, info, esrbIcon });
+});
+handle('pcart:crop', async ({ id, token, position }) => {
+  const draft = pcArtDraft;
+  if (!draft?.cropJob || draft.id !== id || draft.token !== token || draft.saving || draft.adjusting) {
+    throw new Error('This crop preview is unavailable. Choose the image again.');
+  }
+  if (!Number.isInteger(position) || position < 0 || position > 100) throw new Error('Invalid crop position.');
+  draft.adjusting = true;
+  try { return await renderPcArtDraft(draft, draft.cropJob, position); }
+  finally { draft.adjusting = false; }
+});
+handle('pcart:save', async ({ id, part, token }) => {
+  const draft = pcArtDraft;
+  if (!draft?.buffer || draft.id !== id || draft.part !== part || draft.token !== token || draft.saving || draft.adjusting) {
+    throw new Error('This preview has expired. Choose the image again.');
+  }
+  pcGameOf(id);
+  draft.saving = true;
+  try {
+    const dest = await pccovers.savePart(id, part, draft.buffer);
+    if (pcArtDraft === draft) pcArtDraft = null;
+    artBump(dest);
+    pcCoverChanged();
+    return fileUrl(dest);
+  } finally { draft.saving = false; }
+});
 // (beta.5) Details → Rename: a console game by its console and file (it must be one the scanner could find), a PC game by
 // id. An empty name (or the file's own) goes back to the scanned one. The shelf rescans; art and manuals look it up by
 // the new name from then on
@@ -2691,6 +2783,120 @@ handle('models:find', ({ systemId, name, site }) => modelfind.start(systemId, na
 handle('history:get', () => loadHistory());
 handle('history:touch', ({ id }) => { const open = histOpen; historyStart(String(id)); histOpen = open; return true; }); // Steam / app launches: count the launch, no duration
 handle('trailer:open', ({ url }) => openTrailer(String(url || '')));
+const soundtrackLibrary = require('./main/soundtrack-library').create({
+  dir: path.join(app.getPath('userData'), 'soundtracks'), fetch: (url, options) => net.fetch(url, options),
+  fileUrl, soundtrack: soundtracks, image: buffer => nativeImage.createFromBuffer(buffer),
+  archiveFetch: (url, options) => fetch(url, options),
+  async *gameArt(game, { manual = false } = {}) {
+    const steamgrid = require('./main/steamgrid');
+    const lookup = { title: game.title };
+    const steamId = /(?:^|:)steam[-:](\d+)$/.exec(game.id)?.[1];
+    if (steamId) lookup.appid = steamId;
+    const grids = await steamgrid.pcArtwork(lookup, 'disc', covers.sgMatch).catch(() => []);
+    for (const artwork of grids.filter(item => item.w > 0 && item.w === item.h).slice(0, manual ? 24 : 3)) {
+      yield { url: artwork.url, thumb: artwork.thumb, source: 'SteamGridDB', title: artwork.author ? game.title + ' / ' + artwork.author : game.title };
+    }
+    const platform = covers.norm(game.platform);
+    const system = Object.entries(covers.LAUNCHBOX).find(([id, name]) => {
+      const label = covers.norm(name);
+      return covers.norm(id) === platform || label === platform || label.endsWith(' ' + platform);
+    });
+    if (!system) return;
+    const choices = await covers.candidates(system[0], lookup, 'front', { libretro: false, tdb: false });
+    for (const artwork of choices.filter(item => item.source === 'launchbox').slice(0, 3)) {
+      yield { url: artwork.url, source: 'LaunchBox' };
+    }
+  }
+});
+handle('soundtracks:games', ({ query }) => soundtrackLibrary.games(query));
+handle('soundtracks:list', () => soundtrackLibrary.list());
+handle('soundtracks:remove', ({ key }) => soundtrackLibrary.remove(key));
+handle('soundtracks:art', ({ key }) => soundtrackLibrary.refreshArt(key));
+const playlistCoverPath = id => {
+  if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) throw new Error('Invalid playlist.');
+  return path.join(app.getPath('userData'), 'soundtracks', 'playlist-' + id + '.png');
+};
+handle('soundtracks:playlist-cover', async ({ id, action }) => {
+  const file = playlistCoverPath(id);
+  if (action === 'read') {
+    const stat = await fs.promises.stat(file).catch(() => null);
+    return stat?.isFile() ? fileUrl(file) + '?updated=' + stat.mtimeMs : null;
+  }
+  if (action === 'remove') {
+    await fs.promises.rm(file, { force: true });
+    return null;
+  }
+  if (action !== 'choose' || !alive()) throw new Error('Invalid playlist cover action.');
+  const picked = await openDialog(win, { title: 'Choose a playlist cover', properties: ['openFile'],
+    filters: [{ name: 'Pictures', extensions: ['jpg', 'jpeg', 'png'] }] });
+  if (picked.canceled) return null;
+  const selected = picked.filePaths[0];
+  const stat = await fs.promises.stat(selected);
+  if (!stat.isFile() || stat.size > 20_000_000) throw new Error('Choose a PNG or JPEG under 20 MB.');
+  let cover = nativeImage.createFromBuffer(await fs.promises.readFile(selected));
+  if (cover.isEmpty()) throw new Error('Could not open that PNG or JPEG.');
+  const { width, height } = cover.getSize();
+  const size = Math.min(width, height);
+  if (width !== height) cover = cover.crop({ x: Math.floor((width - size) / 2), y: Math.floor((height - size) / 2), width: size, height: size });
+  if (size > 800) cover = cover.resize({ width: 800, height: 800 });
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  await writeAtomic(file, cover.toPNG());
+  return fileUrl(file) + '?updated=' + (await fs.promises.stat(file)).mtimeMs;
+});
+handle('soundtracks:cover-choices', ({ key }) => soundtrackLibrary.coverChoices(key));
+handle('soundtracks:apply-cover', ({ key, id }) => soundtrackLibrary.applyCover(key, id));
+handle('soundtracks:add', ({ game, id }) => soundtrackLibrary.add(game, id));
+handle('soundtracks:search', ({ title, platform }) => soundtracks.search(title, platform));
+handle('soundtracks:official', ({ title }) => soundtracks.official(title));
+handle('soundtracks:album', ({ id }) => soundtracks.album(id));
+handle('soundtracks:helper', () => ytclips.helperState().have);
+let ostView = null, ostGeneration = 0;
+function ostStop() {
+  ostGeneration++;
+  if (!ostView) return;
+  const view = ostView;
+  ostView = null;
+  if (alive()) win.contentView.removeChildView(view);
+  if (!view.webContents.isDestroyed()) view.webContents.close();
+}
+function ostBounds(rect) {
+  if (!ostView || !alive()) return;
+  const area = rect && ['x','y','w','h'].every(k => Number.isFinite(rect[k])) &&
+    rect.x >= -1 && rect.y >= -1 && rect.w >= 200 && rect.h >= 200 ? ytBounds(rect) : null;
+  const [width, height] = win.getContentSize();
+  const visible = area && area.x + area.width <= width + 1 && area.y + area.height <= height + 1;
+  if (visible) ostView.setBounds(area);
+  ostView.setVisible(!!visible);
+}
+handle('soundtracks:play', async ({ id, rect }) => {
+  if (!alive() || typeof id !== 'string' || !soundtracks.VIDEO.test(id)) throw new Error('Invalid YouTube track.');
+  if (!ostView) {
+    const { WebContentsView } = require('electron');
+    ostView = new WebContentsView({ webPreferences: { partition: 'trailer', sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    const wc = ostView.webContents;
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', e => e.preventDefault());
+    wc.on('focus', () => { if (alive() && win.isFocused()) win.webContents.focus(); });
+    wc.on('before-input-event', () => { if (alive() && win.isFocused()) win.webContents.focus(); });
+    win.contentView.addChildView(ostView);
+  }
+  const generation = ++ostGeneration;
+  ostBounds(rect);
+  await ytLoad(ostView.webContents, id, { muted: false, soundtrack: true });
+  if (alive() && win.isFocused()) win.webContents.focus();
+  return generation;
+});
+handle('soundtracks:bounds', ({ rect }) => ostBounds(rect));
+handle('soundtracks:stop', ostStop);
+handle('soundtracks:state', async ({ generation }) => {
+  if (!ostView || generation !== ostGeneration) return null;
+  return ostView.webContents.executeJavaScript('window.ostSnapshot?.() ?? null').catch(() => null);
+});
+handle('soundtracks:control', ({ action, value, generation }) => {
+  if (!ostView || generation !== ostGeneration || !['play','pause','seek','volume'].includes(action)) return;
+  const safe = Number.isFinite(value) ? Math.min(Math.max(0, value), action === 'volume' ? 100 : 86400) : 0;
+  return ostView.webContents.executeJavaScript(`window.ostControl?.(${JSON.stringify(action)},${safe})`);
+});
 // ---------- start with Windows ----------
 const STARTUP_LNK = () => path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'TrustyShelf.lnk');
 function psRun(script) {
