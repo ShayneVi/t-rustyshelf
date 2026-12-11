@@ -201,10 +201,10 @@
       dirs: ['cave', 'cave arcade'], ext: ['zip', '7z'], ra: [['fbneo', 'FinalBurn Neo'], ['mame2003_plus', 'MAME 2003-Plus'], ['mame', 'MAME']],
       lr: 'FBNeo - Arcade Games', lb: 'Arcade', ss: 75, arcade: true },
     { id: 'teknoparrot', name: 'TeknoParrot', short: 'TEKNOPARROT', kind: 'Arcade', media: 'none', box: 'arcade', hue: 135, c: ['#111612', '#1f8f3a', '#ffffff'],
-      dirs: ['teknoparrot'], ext: ['xml'],
+      dirs: ['teknoparrot'], ext: ['xml'], // (+ RetroBat's <Name>.game folders: main/scanner.js, main/teknoparrot.js)
       emu: { name: 'TeknoParrot', exe: ['TeknoParrotUi.exe'], dirs: ['{app}\\TeknoParrot', '{app}\\Emulators\\TeknoParrot', '{app}\\teknoparrot', 'C:\\TeknoParrot', 'D:\\TeknoParrot', '%ProgramFiles%\\TeknoParrot', '%LOCALAPPDATA%\\Programs\\TeknoParrot'], args: '--profile={romfile} --startMinimized' },
       lb: 'Arcade', ss: 269, cover: 10, ownDir: 'UserProfiles',
-      hint: "the games you've set up in TeknoParrot (its UserProfiles folder, found by itself once TeknoParrot is)" },
+      hint: "RetroBat-style <Name>.game folders, or the games set up in TeknoParrot (its UserProfiles folder, found by itself)" },
     { id: 'namco2x6', name: 'Namco System 246/256', short: 'NAMCO 2X6', kind: 'Arcade', media: 'disc', box: 'arcade', hue: 220, c: ['#121418', '#2a4a9a', '#ffffff'],
       dirs: ['namco2x6', 'namco246', 'namco256', 'system246', 'namco 246'], ext: ['zip'],
       emu: { name: 'Play!', exe: ['Play.exe'], dirs: ['{app}\\Play', '{app}\\Play!', '{app}\\Emulators\\Play'], args: '--arcade {romname} --fullscreen' },

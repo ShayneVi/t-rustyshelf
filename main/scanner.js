@@ -20,12 +20,10 @@ const Arcade = require('./arcadenames');
 // BIOS sets that sit beside the games, hidden even before the arcade list has arrived (main/arcadenames.js knows them all)
 const ARCADE_BIOS = new Set(['neogeo', 'pgm', 'skns', 'stvbios', 'decocass', 'cpzn1', 'cpzn2', 'taitofx1', 'konamigx', 'nss', 'naomi', 'awbios', 'hod2bios', 'f355bios', 'airlbios', 'megaplay', 'megatech', 'playch10', 'qsound', 'neocdz', 'naomi2', 'naomigd', 'hikaru', 'chihiro', 'triforce', 'isgsm', 'nmk004', 'ym2608', 'bubsys', 'cchip', 'sp-cpu']);
 const gamelist = require('./gamelist'); // ((T)rustyShelf) Batocera / RetroBat gamelist.xml names and art
-// (ShayneVi's fork) a TeknoParrot profile's game name ('' = none, keep the file's name; null = not a game profile)
-function tpTitle(f) {
-  let t = ''; try { const fd = fs.openSync(f, 'r'); try { const b = Buffer.alloc(65536); t = b.slice(0, fs.readSync(fd, b, 0, b.length, 0)).toString('utf8'); } finally { fs.closeSync(fd); } } catch { return ''; }
-  if (!/<GameProfile[\s>]/.test(t)) return null;
-  const m = /<GameName>([^<]{1,160})<\/GameName>/.exec(t); return m ? m[1].replace(/&amp;/g, '&').replace(/&apos;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/[\\/:*?"<>|]/g, '-').trim() : '';
-}
+// (ShayneVi's fork) TeknoParrot: a profile's game name ('' = none, keep the file's name; null = not a game profile).
+// Its profiles say <GameNameInternal> (older ones <GameName>); main/teknoparrot.js reads both
+const tp = require('./teknoparrot');
+const tpTitle = f => tp.title(f);
 function cleanTitle(file) { return Titles.cleanTitle(path.basename(file)); }
 
 // (beta.10) the walk and the scan ask for each folder listing and file check (yield [op, path]) and their caller answers:
@@ -46,6 +44,8 @@ function* walkG(dir, exts, depth, out, gameFile) {
     let isDir = ent.isDirectory(), isFileE = ent.isFile();
     if (ent.isSymbolicLink && ent.isSymbolicLink()) { const st = yield ['stat', full]; if (!st) continue; isDir = st.isDirectory(); isFileE = st.isFile(); }
     if (isDir) { if (gameFile && /^usrdir$/i.test(path.basename(dir))) continue; // a PS3 game's data folder: thousands of files, never another game
+      // ((T)rustyShelf) TeknoParrot kept the RetroBat way: a "<Name>.game" folder is one game (its files are never walked)
+      if (exts.includes('tpgame') && /[.,]game$/i.test(ent.name)) { out.push(full); continue; }
       if (xexHere || /\.data$/i.test(ent.name) && exts.includes('stfs')) continue; // (a Games on Demand package's data folder: "<hash>.data")
       if (depth > 0 && !ent.name.startsWith('.') && !/^(dlc|updates?|patches|mods|sce_sys|sce_module|romfs|exefs)$/i.test(ent.name)) yield* walkG(full, exts, depth - 1, out, gameFile); continue; } // (romfs / exefs: an unpacked Switch game's data, thousands of files)
     if (!isFileE) continue;
@@ -232,7 +232,7 @@ function findArt(file, title, artDirs) {
 const SCAN_TTL = 90 * 1000, scanMemo = new Map();
 function fileKey(sysDef, sysCfg) {
   return sysDef.id + '|' + JSON.stringify((sysCfg && sysCfg.romDirs) || []) + '|' + (sysDef.gameFile || '') + (sysDef.deep ? '|d' : '') +
-    (Arcade.SYSTEMS.has(sysDef.id) ? '|a' + (Arcade.ready() ? 1 : 0) : '') + (sysDef.id === 'x360' && x360.stamp ? '|x' + x360.stamp() : ''); // (names that arrive later change the titles)
+    (Arcade.SYSTEMS.has(sysDef.id) ? '|a' + (Arcade.ready() ? 1 : 0) : '') + (sysDef.id === 'x360' && x360.stamp ? '|x' + x360.stamp() : '') + (sysDef.id === 'teknoparrot' ? '|' + ((sysCfg && sysCfg.emulator) || '') : ''); // (names that arrive later change the titles)
 }
 function scanSystem(sysDef, sysCfg, fresh) { // fresh: read the folders again now (the Studios' "look again", a game not found)
   const k = fileKey(sysDef, sysCfg), now = Date.now();
@@ -280,7 +280,7 @@ function* scanFilesG(sysDef, sysCfg) {
   // consoles whose games are folders (PS3 <group>\<game>\PS3_GAME\USRDIR, Xbox 360 Content\<profile>\<title id>\00007000).
   // Games' own data folders are never walked (USRDIR, romfs, an extracted 360 game, a package's .data)
   const deep = !!(sysDef.gameFile || sysDef.deep || sysDef.id === 'x360'), DEPTH = deep ? 6 : 4;
-  const exts = sysDef.id === 'x360' ? [...sysDef.extensions, 'stfs'] : sysDef.extensions; // ('stfs': Games on Demand / Arcade packages, which have no extension)
+  const exts = sysDef.id === 'x360' ? [...sysDef.extensions, 'stfs'] : sysDef.id === 'teknoparrot' ? [...sysDef.extensions, 'tpgame'] : sysDef.extensions; // ('stfs': Games on Demand / Arcade packages, which have no extension; 'tpgame': TeknoParrot's <Name>.game folders)
   // the bare words update / dlc / patch / pass mean an update package only on the Switch shelves (shared/titles.js)
   const ct = f => Titles.cleanTitle(path.basename(f), { updateWords: sysDef.id === 'sw' || sysDef.id === 'sw2' });
   for (const dir of sysCfg.romDirs || []) yield* walkG(dir, exts, DEPTH, files, sysDef.gameFile);
@@ -298,6 +298,10 @@ function* scanFilesG(sysDef, sysCfg) {
     for (const f of packed) if (!roots.some(r => f.toLowerCase().startsWith(r))) files.push(f);
   }
   yield ['prefetch', files]; // (beta.10: every game file's details at once, async; nothing sync)
+  // ((T)rustyShelf) TeknoParrot: a game folder and its own profile are one game, shown once (the folder, which Play sets the
+  // profile up for); a profile with no folder here is still a game (set up in TeknoParrot from somewhere else)
+  const tpDirs = sysDef.id === 'teknoparrot' ? files.filter(f => /[.,]game$/i.test(f)) : [], tpTaken = new Set();
+  for (const d of tpDirs) { const pr = tp.profileFor(sysCfg.emulator, d, { make: false }); tpTaken.add((pr ? path.basename(pr.file, '.xml') : tp.gameName(d)).toLowerCase()); tpTaken.add(tp.gameName(d).toLowerCase()); }
   // extracted Xbox 360 games: a folder with default.xex (plus other .xex helpers we don't want as separate boxes)
   const xexDirs = new Set(files.filter(f => path.basename(f).toLowerCase() === 'default.xex').map(f => path.dirname(f)));
   for (const f of files) {
@@ -318,7 +322,8 @@ function* scanFilesG(sysDef, sysCfg) {
       // are one box, the fuller zip kept)
       if (a && a.title) { info = ct(a.title.split(' / ')[0].replace(/[\\/]/g, '-') + '.zip'); info.region = ''; } }
     // (ShayneVi's fork) TeknoParrot: a game is one of its UserProfiles\*.xml, named by the profile's <GameName>
-    if (sysDef.id === 'teknoparrot') { const t = tpTitle(f); if (t == null) continue; if (t) info = { ...info, title: t }; }
+    if (sysDef.id === 'teknoparrot' && /[.,]game$/i.test(f)) info = { title: tp.folderTitle(sysCfg.emulator, f), region: '', disc: 0, rev: '' };
+    else if (sysDef.id === 'teknoparrot') { if (tpTaken.has(path.basename(f, path.extname(f)).toLowerCase())) continue; const t = tpTitle(f); if (t == null) continue; if (t) info = { ...info, title: t }; }
     if (sysDef.id === 'wiiu' && /\.tmd$/i.test(f)) {
       // NUS folder ("Game Name [0005000010xxxxxx]\title.tmd + *.app"): the folder is the game; updates (0005000E…) and DLC (0005000C…) aren't
       if (path.basename(f).toLowerCase() !== 'title.tmd') continue;

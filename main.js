@@ -1926,6 +1926,9 @@ async function launchGameNow(systemId, file, sc) {
   let rom = systemId === 'n3ds' ? await n3ds.bootFile(file, sc.emulator, t => { if (alive()) win.webContents.send('launch:status', String(t)); }) : file;
   // ((T)rustyShelf) PS Vita: an installed game is started by its title id (-r), a .vpk is installed and run by Vita3K
   if (systemId === 'psvita') { const v = vita3k.launchSpec(file), d0 = CONSOLES.find(c => c.id === 'psvita'); rom = v.rom; if (!sc.gameArgs || sc.gameArgs === d0.gameArgs) sc = { ...sc, gameArgs: v.args }; log('PS Vita launch:', rom); }
+  // ((T)rustyShelf) TeknoParrot, RetroBat's way (a "<Name>.game" folder): its profile is found (or made from TeknoParrot's
+  // template) and pointed at the game's program in that folder, then TeknoParrot is given the profile (--profile=<Name>.xml)
+  if (systemId === 'teknoparrot' && /[.,]game$/i.test(file)) { rom = require('./main/teknoparrot').prepare(sc.emulator, file, log); log('TeknoParrot launch:', path.basename(rom)); }
   if (systemId === 'sw2') { rom = nx2.bootFile(file); log('Switch 2 launch:', path.basename(nx2.gameRoot(file)), rom !== file ? '(newest update)' : ''); } // (an unpacked game: its newest update's exefs\main)
   // PS5 (Kyty): the game's folder, with the Kyty launcher's settings, the game's patch file and the build's preset
   let env = null;
