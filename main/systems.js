@@ -83,7 +83,8 @@ const CONSOLES = [
     exeNames: ['eden.exe', 'Eden.exe', 'citron.exe', 'Citron.exe', 'Ryujinx.exe', 'ryujinx.exe'], // (beta.8: Citron and Ryujinx too; Ryujinx gets its own options at launch)
     emulatorFolders: ['{app}\\Eden', '%LOCALAPPDATA%\\Programs\\Eden', '%ProgramFiles%\\Eden', '%APPDATA%\\Eden', '{app}\\Citron', '%LOCALAPPDATA%\\Programs\\Citron', '{app}\\Ryujinx', '%LOCALAPPDATA%\\Programs\\Ryujinx'],
     romFolderNames: ['switch', 'nsw', 'ns'],
-    extensions: ['nsp', 'xci', 'nro'], // ((T)rustyShelf, beta issue 29: not .nca, the content archives a dump is split into, never a game on their own)
+    // (beta.14, #29) no .nca: those are the pieces inside an installed or unpacked game (hundreds per game), never a game to start
+    extensions: ['nsp', 'xci', 'nro'],
     // Eden comes from the yuzu family: -f = fullscreen, -g = game file.
     gameArgs: '-f -g "{rom}"',
     emulatorArgs: '',
@@ -185,15 +186,15 @@ const CONSOLES = [
     coverSeconds: 6
   },
   {
-    // ((T)rustyShelf 1.0.2, asked for in Boxshelf's discussions) the original Xbox, in xemu: its disc images (XISO .iso).
-    // xemu needs its own BIOS, MCPX boot ROM and hard disk image set up first (xemu → Machine → System)
+    // (beta.14, issue #38) the original Xbox, in xemu: -dvd_path loads the disc, -full-screen starts full screen. xemu reads
+    // XISO images (its own BIOS, MCPX boot ROM and hard disk image are set in xemu once)
     id: 'xbox', name: 'Xbox', emulatorName: 'xemu',
     exeNames: ['xemu.exe'],
-    emulatorFolders: ['{app}\\xemu', '{app}\\Emulators\\xemu', '%LOCALAPPDATA%\\Programs\\xemu', '%ProgramFiles%\\xemu', '%APPDATA%\\xemu'],
-    romFolderNames: ['xbox', 'xbox original', 'original xbox', 'xemu', 'microsoft xbox'],
-    extensions: ['iso', 'xiso'],
+    emulatorFolders: ['{app}\\xemu', '{app}\\Xemu', '{app}\\Emulators\\xemu', '%LOCALAPPDATA%\\Programs\\xemu', '%ProgramFiles%\\xemu', '%LOCALAPPDATA%\\xemu', '%APPDATA%\\xemu'],
+    romFolderNames: ['xbox', 'xbox original', 'original xbox', 'og xbox', 'xemu', 'microsoft xbox'],
+    extensions: ['iso', 'xiso'], hint: '.iso discs in XISO format (xemu can\'t start a plain Redump .iso: convert it with extract-xiso)',
     gameArgs: '-full-screen -dvd_path "{rom}"',
-    emulatorArgs: '',
+    emulatorArgs: '-full-screen',
     coverSeconds: 6
   },
   {
@@ -215,6 +216,8 @@ const CONSOLES = [
   // -fullscreen -batch -nogui -- ; mGBA -f ; melonDS -f ; RMG --fullscreen --quit-after-emulation --nogui ; BlastEm -f
   // (toggles fullscreen). Their cases and media are in renderer/systems-extra.js.
   ...retro([
+    // (beta.11) DuckStation's program has had several names (…-Release.exe, …-ReleaseLTCG.exe, ARM64 builds): any
+    // duckstation*.exe is found; DeSmuME (DS) and VisualBoyAdvance-M (GB, GBC, GBA) are found too (main.js ALT_ARGS)
     ['psx', 'PlayStation', 'DuckStation', ['duckstation-qt-x64-ReleaseLTCG.exe', 'duckstation-qt-x64-ReleaseLTCG-SSE2.exe', 'duckstation-qt.exe', 'duckstation-qt-ARM64-ReleaseLTCG.exe', 're:^duckstation[^\\\\]*\\.exe$', ...MEDNAFEN, ...HAWK], ['{app}\\DuckStation', '{app}\\duckstation', '{app}\\duckstation-windows-x64-release', '%LOCALAPPDATA%\\Programs\\DuckStation', '%ProgramFiles%\\DuckStation', ...MEDNAFEN_DIRS, ...HAWK_DIRS],
       ['psx', 'ps1', 'playstation', 'playstation 1'], ['cue', 'chd', 'm3u', 'pbp', 'iso', 'ecm', 'mds', 'img', 'ccd'], '-fullscreen -batch -nogui -- "{rom}"', 'swanstation', true],
     ['nes', 'NES', 'RetroArch', [...MESEN, '3dnes.exe', '3DNes.exe', ...MEDNAFEN, ...HAWK], [...MESEN_DIRS, '{app}\\3DNes', '{app}\\3dnes', ...MEDNAFEN_DIRS, ...HAWK_DIRS], ['nes', 'famicom', 'nintendo entertainment system'], ['nes', 'fds', 'unf', 'unif', 'zip', '7z'], '', 'mesen'],

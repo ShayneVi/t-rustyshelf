@@ -39,7 +39,7 @@ function epicGames(dir = EPIC_DIR()) {
     const id = 'epic-' + slug(app); if (seen.has(id)) continue; seen.add(id);
     const ns = String(m.CatalogNamespace || ''), item = String(m.CatalogItemId || '');
     const uri = 'com.epicgames.launcher://apps/' + (ns && item ? encodeURIComponent(`${ns}:${item}:${app}`) : encodeURIComponent(app)) + '?action=launch&silent=true';
-    out.push({ id, source: 'epic', title, uri, dir: m.InstallLocation || '', exe: m.InstallLocation && m.LaunchExecutable ? path.join(m.InstallLocation, m.LaunchExecutable) : '' });
+    out.push({ id, source: 'epic', title, uri, dir: m.InstallLocation || '', exe: m.InstallLocation && m.LaunchExecutable ? path.join(m.InstallLocation, m.LaunchExecutable) : '', dir: m.InstallLocation ? String(m.InstallLocation) : '' }); // (beta.12 dir: Seamless play watches the game there, main/gamewatch.js)
   }
   return out.sort((a, b) => a.title.localeCompare(b.title));
 }
@@ -425,6 +425,9 @@ function quiverGames(chosen) {
 }
 
 // ---------- games added by hand (cfg.pc.custom: [{ id, title, exe, args }]) ----------
+// (beta.10) shelf 'pc' = shown on the PC shelf instead of Custom; (beta.14) or a console's id ('n64'): on that console's
+// shelf. Anything else (none, 'custom', junk) is the Custom shelf
+const shelfId = v => typeof v === 'string' && /^[a-z0-9_-]{1,24}$/.test(v) && v !== 'custom' ? v : '';
 // ((T)rustyShelf, issue 24) as many as Settings keeps (2,000; the shelf stopped at 500), and each program looked for with
 // fs.promises (a thousand checks on a network drive that had dropped held the app up for 25 s)
 const CUSTOM_MAX = 2000;
@@ -440,6 +443,30 @@ function customFrom(list) {
   return list
     .map(c => { const app = !(typeof c.exe === 'string' && c.exe) && isShellApp(c.shellApp), exe = app ? '' : c.exe;
       return { id: 'custom-' + slug(c.id || c.title || path.basename(exe || c.shellApp)), source: 'custom', title: String(c.title || path.basename(exe, '.exe') || 'Game').trim().slice(0, 120), exe, ...(app ? { shellApp: c.shellApp } : {}), args: typeof c.args === 'string' ? c.args.slice(0, 1000) : '', ...(ON_SHELF.has(c.shelf) ? { shelf: c.shelf } : {}) }; }); // (beta.10: shelf 'pc' = shown on the PC shelf instead of Custom; supalii: or a console's)
+}
+// (beta.14) Quiver's games and the ones added by hand, shared out: { toPc, onCustom } for the PC and Custom shelves, and a
+// game added by hand whose shelf is a console's goes onto that console's shelf in `shelves` (as pcGame(g), so Play still
+// starts its own program). The console's shelf gets each one at its place by title (the others keep their order); a
+// console with no shelf (no games, or turned off) gets one, where it sits in `systems`' order. An id that isn't a known
+// console falls back to Custom, so a game is never lost. Quiver's games always stay on Custom
+const byTitle = (a, b) => String(a.title).localeCompare(String(b.title), undefined, { sensitivity: 'base' });
+function placeCustom(shelves, games, systems, pcGame) {
+  const defs = (Array.isArray(systems) ? systems : []).filter(d => d && typeof d.id === 'string'), order = defs.map(d => d.id), toPc = [], onCustom = [], to = new Map();
+  for (const g of Array.isArray(games) ? games : []) { if (!g) continue;
+    const id = shelfId(g.shelf);
+    if (id === 'pc') toPc.push(g);
+    else if (id && g.source === 'custom' && order.includes(id)) { if (!to.has(id)) to.set(id, []); to.get(id).push(g); }
+    else onCustom.push(g); }
+  for (const [id, list] of to) {
+    let sh = shelves.find(s => s && s.kind === 'console' && s.id === id);
+    if (!sh) { const def = defs.find(d => d.id === id), at = order.indexOf(id);
+      sh = { id, kind: 'console', name: def.name || id, emulatorName: def.emulatorName, hasEmulator: false, games: [] };
+      let k = shelves.findIndex(s => s && (s.kind !== 'console' || order.indexOf(s.id) > at)); if (k < 0) k = shelves.length;
+      shelves.splice(k, 0, sh); }
+    if (!Array.isArray(sh.games)) sh.games = [];
+    for (const g of list) { const x = pcGame(g); let k = sh.games.findIndex(o => o && byTitle(o, x) > 0); if (k < 0) k = sh.games.length; sh.games.splice(k, 0, x); }
+  }
+  return { toPc, onCustom };
 }
 // a title from a program's name: "SoH-Ship-of-Harkinian.exe" → "SoH Ship of Harkinian"
 const titleFromExe = exe => path.basename(String(exe || ''), path.extname(String(exe || ''))).replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Game';
@@ -499,5 +526,5 @@ async function steamSearch(term, exact) {
   const want = norm(t); return items.filter(x => norm(x.name) === want).slice(0, 3);
 }
 
-module.exports = { init, epicGames, quiverGames, quiverFind, quiverRoots, customGames, titleFromExe, mainExe, remember, byId, all, steamIdOf, matchSteam, steamSearch, EPIC_DIR,
+module.exports = { init, epicGames, quiverGames, quiverFind, quiverRoots, customGames, placeCustom, titleFromExe, mainExe, remember, byId, all, steamIdOf, matchSteam, steamSearch, EPIC_DIR,
   storeGames, storeApps, isShellApp, gogGames, ubisoftGames, eaGames, xboxGames, hoyoGames, hoyoFromTree, HOYO, parseReg, xboxRoots, eaFromDirs, xboxScan, publisherId, _xboxIo: xboxIo, _xboxReset: () => { xboxFam = null; } };

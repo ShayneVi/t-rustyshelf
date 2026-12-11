@@ -1,10 +1,8 @@
-// Based on Boxshelf by sassiestrhihno (https://github.com/sassiestrhihno/boxshelf-source, GPL-3.0): this file is the same as Boxshelf's
-// android-app/ci/beta-test.js apart from the app's name ((T)rustyShelf).
 // Device test pass "beta" (1.82), run by web-device-test.js. Checks results, never speed.
 //   Node: a new install starts with the menu music off and the beta update check on, and a saved config keeps its music
-//   choice; the fork's own version numbers order (1.0.1.1 after 1.0.1.0, 1.0.1+0 is 1.0.1.0).
-//   The demo page as Windows: Settings → System has Report a bug online, Updates (showing this build's own version, the
-//   fork's version from package.json as the app shows it) and Check for new versions. No made-up newer release.
+//   choice; versions order with betas (beta.10 after beta.9, a release after its betas).
+//   The demo page as Windows: with ?update=1 (the mock's newer beta) the shelf says once that it's out, and Settings →
+//   System has Report a bug online, Beta updates (offering "Get 1.82.0-beta.2") and Check for new betas.
 //   (beta.2) Node: update / DLC files are skipped by the scanner; the Switch 2 build list is cached, a copy per caller.
 //   The first-run wizard as Windows: "I'll pick them myself" explains what's next, and box art is a plain Yes / Not now
 //   where Not now leaves the download off.
@@ -13,7 +11,6 @@ const path = require('path'), fs = require('fs'), os = require('os');
 
 module.exports = async function betaPass({ browser, base, check, newPage, OUT }) {
   const root = path.resolve(__dirname, '..', '..');
-  const SHOWN = (() => { try { return require(path.join(root, 'package.json')).version.replace('+', '.'); } catch { return ''; } })(); // this build's own version, as shown
   try {
     const config = require(path.join(root, 'main', 'config.js'));
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bs-beta-'));
@@ -25,8 +22,8 @@ module.exports = async function betaPass({ browser, base, check, newPage, OUT })
       fresh.ui.music === 'off' && fresh.ui.updateCheck === true && saved.ui.music === 'drift' && saved.ui.updateCheck === true,
       `new ${fresh.ui.music}/${fresh.ui.updateCheck} · saved ${saved.ui.music}/${saved.ui.updateCheck}`);
     const { compare } = require(path.join(root, 'main', 'updates.js'));
-    const order = [['1.0.1.1', '1.0.1.0', 1], ['1.0.1.0', '1.0.0.1', 1], ['v1.0.2.0', '1.0.1.0', 1], ['1.0.1.0', '1.0.1+0', 0],
-      ['1.0.1.0', '1.0.1.0', 0], ['1.0.0.0', '1.0.1.0', -1], ['1.0.1.0', '1.0.1.10', -1]];
+    const order = [['1.82.0-beta.2', '1.82.0-beta.1', 1], ['1.82.0', '1.82.0-beta.9', 1], ['1.82.0-beta.10', '1.82.0-beta.9', 1],
+      ['v1.83.0', '1.82.0', 1], ['1.82.0-beta.1', '1.82.0-beta.1', 0], ['1.81.0', '1.82.0-beta.1', -1]];
     const bad = order.filter(([a, b, s]) => Math.sign(compare(a, b)) !== s);
     check('Beta: versions order with betas (beta.10 after beta.9, a release after its betas)', !bad.length, JSON.stringify(bad));
     // (beta.2) update and DLC files beside the games aren't shelved as games; titles that only contain the word are
@@ -48,17 +45,23 @@ module.exports = async function betaPass({ browser, base, check, newPage, OUT })
   try {
     await page.goto(base + '?platform=windows&shelf=1&update=1');
     await page.waitForFunction(() => window.Shelf && Shelf._qs && Shelf._qs().g && window.Setup, null, { timeout: 90000, polling: 250 });
+    // the mock's onUpdate answers after 4 s; the note shows within 1.5 s on an idle shelf
+    // (beta.7: a card with the release's highlights instead of a one-line note; Esc closes it)
+    const note = await page.waitForFunction(() => { const t = document.querySelector('.note-card'); return t && /1\.82\.0-beta\.2 is out/.test(t.textContent) ? t.textContent : null; },
+      null, { timeout: 25000, polling: 200 }).then(h => h.jsonValue(), () => '');
+    check('Beta (Windows): the shelf says a newer beta is out', !!note, note || 'no notice');
+    await page.keyboard.press('Escape'); await page.waitForTimeout(500);
     const s = await page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms));
       Setup.open({ page: 'sys' }); for (let i = 0; i < 40 && !document.querySelector('#bss.on .bss-row'); i++) await w(150);
       let btn = '';
-      for (let i = 0; i < 30; i++) { await w(200); const r = [...document.querySelectorAll('#bss .bss-row')].find(e => /^Updates/.test(e.textContent.trim())); btn = r ? r.textContent.replace(/\s+/g, ' ') : ''; if (btn) break; }
+      for (let i = 0; i < 30; i++) { await w(200); const r = [...document.querySelectorAll('#bss .bss-row')].find(e => /Beta updates/.test(e.textContent)); btn = r ? r.textContent.replace(/\s+/g, ' ') : ''; if (/Get 1\.82\.0-beta\.2/.test(btn)) break; }
       return { names: [...document.querySelectorAll('#bss .bss-row .nm')].map(e => e.textContent), btn }; });
-    check('Beta (Windows): Settings → System has Report a bug online, Updates (Up to date: this build is the newest) and Check for new versions',
-      s.names.includes('Report a bug online') && s.names.includes('Check for new versions') && s.names.includes('Updates') && !!SHOWN && /Up to date/.test(s.btn), JSON.stringify({ shown: SHOWN, updatesRow: s.btn, names: s.names }).slice(0, 600));
+    check('Beta (Windows): Settings → System has Report a bug online, Beta updates (offering the newer beta) and Check for new betas',
+      s.names.includes('Report a bug online') && s.names.includes('Check for new betas') && /Get 1\.82\.0-beta\.2/.test(s.btn), JSON.stringify(s).slice(0, 400));
     // (beta.3) a game's manual page: its left column (Manual, Lock this manual, the console's choice), the cards and the first
     // page all have real width and fit the screen, for a game with a manual and one without (1.80 had squeezed the column to 0)
     const man = await page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), out = [];
-      const G = await window.trustyshelf.manualGames({ systemId: 'gc' });
+      const G = await window.boxshelf.manualGames({ systemId: 'gc' });
       for (const g of [G.find(x => x.status === 'have'), G.find(x => x.status === 'missing')]) {
         if (!g) { out.push({ none: true }); continue; }
         if (window.Settings && Settings.isOpen && Settings.isOpen()) { await Settings.close(); await w(800); }
@@ -88,7 +91,7 @@ module.exports = async function betaPass({ browser, base, check, newPage, OUT })
       const rowsNow = () => [...document.querySelectorAll('#bss .bss-row')].map(r => ({ nm: (r.querySelector('.nm') || {}).textContent || '', t: r.textContent.replace(/\s+/g, ' ').trim() }));
       const row = n => [...document.querySelectorAll('#bss .bss-row')].find(r => ((r.querySelector('.nm') || {}).textContent || '') === n);
       const click = async (n, ms = 500) => { const r = row(n); if (r) r.click(); await w(ms); return !!r; };
-      const sw2 = async () => (await window.trustyshelf.getConfig()).config.systems.sw2;
+      const sw2 = async () => (await window.boxshelf.getConfig()).config.systems.sw2;
       const EM = 'Emulators (forks)'; // (beta.11, was "Builds")
       Setup.open({ page: 'sw2' }); for (let i = 0; i < 40 && !row(EM); i++) await w(150); await w(800);
       for (let i = 0; i < 20; i++) { out.consoleRow = (rowsNow().find(r => r.nm === EM) || {}).t || ''; if (/\d+ emulators? ·/.test(out.consoleRow)) break; await w(200); }
@@ -97,7 +100,7 @@ module.exports = async function betaPass({ browser, base, check, newPage, OUT })
       // (beta.11) Remove (pressed twice) on a found emulator hides it, and Play asks again when it was the one always used
       out.rows = rowsNow().length; await click('Remove an emulator', 400); out.rmBtn = (rowsNow().find(r => r.nm === 'Orchid v0.7.0') || {}).t;
       await click('Orchid v0.7.0', 200); await click('Orchid v0.7.0', 1500); c = await sw2();
-      out.hid = { hidden: c.buildHidden, ask: c.askBuild, names: rowsNow().map(r => r.nm), play: ((await window.trustyshelf.sw2Builds('')).builds || []).map(b => b.label) };
+      out.hid = { hidden: c.buildHidden, ask: c.askBuild, names: rowsNow().map(r => r.nm), play: ((await window.boxshelf.sw2Builds('')).builds || []).map(b => b.label) };
       const sh = rowsNow().find(r => /^Show removed emulators/.test(r.nm)); if (sh) await click(sh.nm, 1500); c = await sw2();
       out.shown = { hidden: c.buildHidden, names: rowsNow().map(r => r.nm) }; await click('Remove an emulator', 400); out.doneBtn = (rowsNow().find(r => r.nm === 'Orchid v0.7.0') || {}).t;
       await click('Ask each time', 900); c = await sw2(); out.ask = c.askBuild;
@@ -125,25 +128,25 @@ module.exports = async function betaPass({ browser, base, check, newPage, OUT })
       for (let i = 0; i < 30 && !names().length; i++) await w(100); out.first = names();
       const add = [...document.querySelectorAll('.buildpick .bp-row')].find(r => r.classList.contains('bp-add')); if (add) add.click();
       for (let i = 0; i < 40 && !names().some(n => /program\.exe/.test(n)); i++) await w(100); await w(300); out.again = names();
-      out.saved = ((await window.trustyshelf.getConfig()).config.systems.sw2 || {}).buildExes || [];
+      out.saved = ((await window.boxshelf.getConfig()).config.systems.sw2 || {}).buildExes || [];
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); out.result = await Promise.race([p, w(3000).then(() => 'timeout')]); await w(400);
       out.closed = !document.querySelector('.buildpick.on'); return out; });
     check('Beta (Windows): Play\'s build list ends with "+ Add another emulator…", which adds the program and shows the list again with it',
       bpk.first[bpk.first.length - 1] === '+ Add another emulator…' && bpk.first.length === 4 && bpk.again.some(n => /program\.exe/.test(n)) && bpk.again[bpk.again.length - 1] === '+ Add another emulator…'
         && bpk.saved.some(x => /program\.exe$/i.test(x)) && bpk.result === null && bpk.closed, JSON.stringify(bpk).slice(0, 600));
     // (beta.11) Settings → Shelf → Surprise me: Off takes the Surprise me case off every shelf; From every shelf brings it back
-    const sm = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), api = window.trustyshelf;
+    const sm = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), api = window.boxshelf;
       const rnd = () => Shelf._lib.shelves().filter(s => s.random).length;
       const set = async v => { const c = (await api.getConfig()).config; if (v === 'off') c.ui.surpriseMe = 'off'; else delete c.ui.surpriseMe; await api.saveConfig(c); await Shelf.refresh(true); await w(400); };
       const before = rnd(); await set('off'); const off = rnd(); await set('on'); return { before, off, back: rnd() }; });
     check('Beta (Windows): Surprise me can be turned off (no Surprise me case on any shelf) and back on', sm.before > 0 && sm.off === 0 && sm.back === sm.before, JSON.stringify(sm));
     // (beta.11) a Switch Pro pad: changing Button prompts to Xbox pictures doesn't turn its A (right button) into Back, so
     // the next A press stays on the page and the choice is saved (it used to swap at once and A left Settings)
-    const pp = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), out = {}, api = window.trustyshelf;
+    const pp = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), out = {}, api = window.boxshelf;
       const btn = () => ({ pressed: false, touched: false, value: 0 });
       const pad = { id: 'Wireless Gamepad (STANDARD GAMEPAD Vendor: 057e Product: 2009)', index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 18 }, btn) };
       Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad, null, null, null] }); window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: pad }));
-      const press = async (i) => { pad.buttons[i] = { pressed: true, touched: true, value: 1 }; pad.timestamp++; await w(250); pad.buttons[i] = btn(); pad.timestamp++; await w(450); };
+      const press = async (i) => { if (window.__padHold) { await __padHold(pad, i, 250); await w(450); return; } pad.buttons[i] = { pressed: true, touched: true, value: 1 }; pad.timestamp++; await w(250); pad.buttons[i] = btn(); pad.timestamp++; await w(450); };
       const cur = () => ((document.querySelector('#bss .bss-row.cur .nm') || {}).textContent || '');
       await press(12); Setup.open({ page: 'pad' }); for (let i = 0; i < 40 && !document.querySelector('#bss.on .bss-row'); i++) await w(150); await w(800);
       for (let i = 0; i < 8 && cur() !== 'Button prompts'; i++) await press(13);
@@ -163,31 +166,6 @@ module.exports = async function betaPass({ browser, base, check, newPage, OUT })
       out.gl = !!(window.Inspect3D && Inspect3D.isActive && Inspect3D.isActive()); out.spine = out.gl ? Inspect3D._st().spine : null; out.mode = Shelf.getMode();
       for (let i = 0; i < 4 && Shelf.getMode() !== 'browse'; i++) { key('Escape'); await w(700); } return out; });
     check('Beta (Windows): the 3D case in Inspect has its printed spine', isp.mode === 'inspect' && (isp.gl ? isp.spine === true : true), JSON.stringify(isp));
-    // A on the theme tiles keeps the highlighted theme (it used to step on to the next one) and puts it on the shelf now
-    const th = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms));
-      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
-      const on = () => { const t = document.querySelector('#bss .bss-tile.on span'); return t ? t.textContent : ''; };
-      const cur = () => { const r = document.querySelector('#bss .bss-row.cur .nm'); return r ? r.textContent : ''; };
-      Setup.open({ page: 'display' }); for (let i = 0; i < 40 && !document.querySelector('#bss.on .bss-tiles'); i++) await w(150); await w(600);
-      for (let i = 0; i < 6 && cur() !== 'Theme'; i++) { key('ArrowDown'); await w(200); }
-      key('ArrowRight'); await w(60); const picked = on(); key('Enter'); await w(120); const shelfNow = [...document.body.classList].filter(c => /^theme-/.test(c)).join(' ');
-      key('Enter'); await w(300); const out = { row: cur(), picked, afterA: on(), shelfNow, saved: (await window.trustyshelf.getConfig()).config.ui.theme, toast: ((document.querySelector('#bss .bss-toast') || {}).textContent || '') };
-      if (window.Settings && Settings.isOpen && Settings.isOpen()) { await Settings.close(); await w(800); }
-      const c = (await window.trustyshelf.getConfig()).config; c.ui.theme = 'spectrum'; await window.trustyshelf.saveConfig(c); Shelf.setTheme(null); await w(300); return out; });
-    check('Beta (Windows): A on a theme tile keeps that theme (twice: still the same), puts it on the shelf at once and says so',
-      th.row === 'Theme' && !!th.picked && th.afterA === th.picked && !!th.shelfNow && /Theme: /.test(th.toast), JSON.stringify(th));
-    // a console's box art games page never stays on "Loading…": a list that doesn't come says so after 20 s, and the page
-    // asks again by itself (the first ask is made to hang here)
-    const lg = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), api = window.trustyshelf, orig = api.artGames; let n = 0;
-      api.artGames = a => (++n === 1 ? new Promise(() => {}) : orig(a));
-      Setup.open({ page: 'artstudio', systemId: 'wii' }); const txt = () => ((document.querySelector('#bss .bsa-empty') || {}).textContent || '').trim();
-      let said = ''; for (let i = 0; i < 60; i++) { await w(500); if (/took too long/.test(txt())) { said = txt(); break; } }
-      const allN = () => { const p = [...document.querySelectorAll('#bss *')].find(e => e.children.length <= 2 && /^All\s*\d+$/.test((e.textContent || '').trim())); return p ? +p.textContent.replace(/\D/g, '') : 0; };
-      let tiles = 0; for (let i = 0; i < 30; i++) { await w(500); tiles = !document.querySelector('#bss .bsa-empty') ? allN() : 0; if (tiles) break; }
-      api.artGames = orig; const out = { said, tiles, asks: n, left: txt().slice(0, 80) };
-      if (window.Settings && Settings.isOpen && Settings.isOpen()) { await Settings.close(); await w(800); } return out; });
-    check('Beta (Windows): a box art games page that gets no list says so after 20 s and then loads by itself (no endless "Loading…")',
-      /Couldn't load the games/.test(lg.said) && lg.asks >= 2 && lg.tiles > 0, JSON.stringify(lg));
     // (beta.11) the magazine finder says how big each download is, flags a big one and asks once more before a very big one
     const iaw = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), out = {};
       Setup.open({ page: 'reading' }); for (let i = 0; i < 30 && !document.querySelector('#bss.on .bss-row'); i++) await w(150); await w(600);
@@ -204,8 +182,76 @@ module.exports = async function betaPass({ browser, base, check, newPage, OUT })
       if (Settings.isOpen && Settings.isOpen()) { await Settings.close(); await w(600); } return out; });
     check('Beta (Windows): the magazine finder shows each download\'s size, flags a big one, and a very big one asks "Yes, download 753 MB" before it starts',
       /753 MB/.test(iaw.text) && /Large download: 753 MB/.test(iaw.text) && /Yes, download 753 MB/.test(iaw.armed) && !/Yes, download/.test(iaw.started) && /Starting|Cancel|%/.test(iaw.started) && /40 MB/.test(iaw.small) && !/Large download/.test(iaw.small), JSON.stringify(iaw));
-    // (beta.4) Quick menu → Updates: A checks now (the release check answers with this build's own version, so nothing is offered)
-    const qu = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), api = window.trustyshelf;
+    // (beta.11) the museum's Room menu: stepping down to its last row with the controller / keys scrolls it clear of the
+    // buttons docked at the bottom (the last rows used to sit under them)
+    const rm = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), out = {};
+      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+      for (let i = 0; i < 10 && Shelf.getMode() !== 'browse'; i++) { key('Escape'); await w(400); }
+      key('m'); for (let i = 0; i < 60 && Shelf.getMode() !== 'museum'; i++) await w(250); await w(2500); key('Tab'); await w(800);
+      const el = document.getElementById('musRoom'); if (!el) return { none: true }; const n = el.querySelectorAll('.mr-row').length;
+      for (let i = 0; i < n - 1; i++) { key('ArrowDown'); await w(60); } await w(400);
+      const on = el.querySelector('.mr-row.on'), dock = el.querySelector('.mr-dock'); out.rows = n; out.last = on && on.textContent.slice(0, 40);
+      if (on && dock) { const a = on.getBoundingClientRect(), b = dock.getBoundingClientRect(), c = el.getBoundingClientRect(); out.clear = a.bottom <= b.top + 1 && a.top >= c.top - 1; }
+      key('Tab'); await w(400); for (let i = 0; i < 6 && Shelf.getMode() !== 'browse'; i++) { key('Escape'); await w(700); } return out; });
+    check('Beta (Windows): the museum\'s Room menu scrolls its last row clear of the buttons docked at its foot', rm.rows > 5 && rm.clear === true, JSON.stringify(rm));
+    // (beta.11) Details with a controller: the stick held down keeps stepping (it used to take one step per push), and
+    // the panel glides to each item (many in-between scroll positions, no jumps)
+    await w3.page.bringToFront(); // (Boxshelf ignores pads on a page without the focus, as with a game in front)
+    // (beta.14: Your copy only just overflows at 853x480, so a shorter window makes the panel scroll and the glide show)
+    const vp0 = w3.page.viewportSize(); await w3.page.setViewportSize({ width: vp0.width, height: 320 }); await w3.page.waitForTimeout(600);
+    const dg = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), out = {};
+      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+      for (let i = 0; i < 8 && Shelf.getMode() !== 'browse'; i++) { key('Escape'); await w(400); }
+      key('i'); for (let i = 0; i < 20 && Shelf.getMode() !== 'details'; i++) await w(150); await w(900);
+      const dm = document.getElementById('dMenu'); out.menuWasOpen = !!(dm && !dm.hidden); if (out.menuWasOpen) { key('Escape'); await w(500); }
+      out.mode = Shelf.getMode(); out.qm = !!document.querySelector('#app.qm-open'); out.focus = document.hasFocus();
+      const d = document.getElementById('details');
+      const btn = () => ({ pressed: false, touched: false, value: 0 });
+      const pad = { id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)', index: 0, connected: true, mapping: 'standard', timestamp: 0, axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, btn) };
+      Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [pad, null, null, null] }); window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: pad }));
+      await w(600); // (the pad at rest first: input still held from before Settings closed is ignored on purpose)
+      // (beta.14: Details has tabs; Overview has only Play to stand on, so RB over to Your copy, the tab with a list of rows
+      // (rename, add to a shelf, hide, emulator, launch command, set up, manual, box art) to step down through)
+      const tab = () => (document.querySelector('#dvNav .dv-t.cur') || { dataset: {} }).dataset.s;
+      for (let i = 0; i < 5 && tab() !== 'copy'; i++) { if (window.__padHold) await __padHold(pad, 5, 150); else { pad.buttons[5] = { pressed: true, touched: true, value: 1 }; pad.timestamp++; await w(150); pad.buttons[5] = btn(); pad.timestamp++; } await w(500); }
+      out.tab = tab(); d.scrollTop = 0; await w(300); out.scrolls = d.scrollHeight - d.clientHeight;
+      // (beta.12: a jump is a big move between frames that came close together; on a slow machine (GitHub's software
+      // drawing) frames are far apart and a smooth glide covers more ground between two of them)
+      const seen = new Set(), tops = [], ts = []; let on = true; (function f() { tops.push(Math.round(d.scrollTop)); ts.push(performance.now()); const e = d.querySelector('.pad-focus'); if (e) seen.add(e.id || e.textContent.trim().slice(0, 20)); if (on) requestAnimationFrame(f); })();
+      pad.axes[1] = 1; pad.timestamp++; await w(2500); pad.axes[1] = 0; pad.timestamp++; await w(800); on = false;
+      out.steps = seen.size; out.distinct = new Set(tops).size; let jumps = 0; for (let i = 1; i < tops.length; i++) if (Math.abs(tops[i] - tops[i - 1]) > 120 && ts[i] - ts[i - 1] < 40) jumps++; out.jumps = jumps;
+      const e = d.querySelector('.pad-focus'); if (e) { const a = e.getBoundingClientRect(), q = d.getBoundingClientRect(); out.inView = a.top >= q.top - 1 && a.bottom <= q.bottom + 1; }
+      try { delete navigator.getGamepads; } catch (x) {} key('Escape'); await w(600); return out; });
+    await w3.page.setViewportSize(vp0); await w3.page.waitForTimeout(600);
+    check('Beta (Windows): in Details a held stick keeps stepping and the panel glides to each item (no jumps), the item in view',
+      dg.steps >= 3 && dg.jumps === 0 && dg.inView === true && (dg.scrolls <= 0 || dg.distinct >= 4), JSON.stringify(dg));
+    // A on the theme tiles keeps the highlighted theme (it used to step on to the next one) and puts it on the shelf now
+    const th = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms));
+      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+      const on = () => { const t = document.querySelector('#bss .bss-tile.on span'); return t ? t.textContent : ''; };
+      const cur = () => { const r = document.querySelector('#bss .bss-row.cur .nm'); return r ? r.textContent : ''; };
+      Setup.open({ page: 'display' }); for (let i = 0; i < 40 && !document.querySelector('#bss.on .bss-tiles'); i++) await w(150); await w(600);
+      for (let i = 0; i < 6 && cur() !== 'Theme'; i++) { key('ArrowDown'); await w(200); }
+      key('ArrowRight'); await w(60); const picked = on(); key('Enter'); await w(120); const shelfNow = [...document.body.classList].filter(c => /^theme-/.test(c)).join(' ');
+      key('Enter'); await w(300); const out = { row: cur(), picked, afterA: on(), shelfNow, saved: (await window.boxshelf.getConfig()).config.ui.theme, toast: ((document.querySelector('#bss .bss-toast') || {}).textContent || '') };
+      if (window.Settings && Settings.isOpen && Settings.isOpen()) { await Settings.close(); await w(800); }
+      const c = (await window.boxshelf.getConfig()).config; c.ui.theme = 'spectrum'; await window.boxshelf.saveConfig(c); Shelf.setTheme(null); await w(300); return out; });
+    check('Beta (Windows): A on a theme tile keeps that theme (twice: still the same), puts it on the shelf at once and says so',
+      th.row === 'Theme' && !!th.picked && th.afterA === th.picked && !!th.shelfNow && /Theme: /.test(th.toast), JSON.stringify(th));
+    // a console's box art games page never stays on "Loading…": a list that doesn't come says so after 20 s, and the page
+    // asks again by itself (the first ask is made to hang here)
+    const lg = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), api = window.boxshelf, orig = api.artGames; let n = 0;
+      api.artGames = a => (++n === 1 ? new Promise(() => {}) : orig(a));
+      Setup.open({ page: 'artstudio', systemId: 'wii' }); const txt = () => ((document.querySelector('#bss .bsa-empty') || {}).textContent || '').trim();
+      let said = ''; for (let i = 0; i < 60; i++) { await w(500); if (/took too long/.test(txt())) { said = txt(); break; } }
+      const allN = () => { const p = [...document.querySelectorAll('#bss *')].find(e => e.children.length <= 2 && /^All\s*\d+$/.test((e.textContent || '').trim())); return p ? +p.textContent.replace(/\D/g, '') : 0; };
+      let tiles = 0; for (let i = 0; i < 30; i++) { await w(500); tiles = !document.querySelector('#bss .bsa-empty') ? allN() : 0; if (tiles) break; }
+      api.artGames = orig; const out = { said, tiles, asks: n, left: txt().slice(0, 80) };
+      if (window.Settings && Settings.isOpen && Settings.isOpen()) { await Settings.close(); await w(800); } return out; });
+    check('Beta (Windows): a box art games page that gets no list says so after 20 s and then loads by itself (no endless "Loading…")',
+      /Couldn't load the games/.test(lg.said) && lg.asks >= 2 && lg.tiles > 0, JSON.stringify(lg));
+    // (beta.4) Quick menu → Updates: A checks now and says a newer beta is out (the mock always has one); A again opens its page
+    const qu = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), api = window.boxshelf;
       const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
       let opened = ''; const oe = api.openExternal; api.openExternal = async u => { opened = u; return true; };
       Shelf.homeButton(); await w(700);
@@ -213,25 +259,10 @@ module.exports = async function betaPass({ browser, base, check, newPage, OUT })
       const row = () => { const l = [...document.querySelectorAll('.qm-lbl')].find(x => x.textContent === 'Updates'), v = l && l.nextElementSibling; return v ? v.textContent : ''; };
       const out = { at: Shelf._qs().id, before: row() };
       key('Enter'); await w(900); out.after = row();
-      out.menuOpen = Shelf.quickMenuOpen();
+      key('Enter'); await w(600); out.opened = opened; out.menuOpen = Shelf.quickMenuOpen();
       api.openExternal = oe; if (Shelf.quickMenuOpen()) Shelf.homeButton(); await w(400); return out; });
-    check('Beta (Windows): Quick menu → Updates opens on the Updates row and checks now; the row shows this build\'s version',
-      qu.at === 'upd' && !!SHOWN && (qu.after.includes(SHOWN) || qu.before.includes(SHOWN)) && qu.menuOpen === true, JSON.stringify({ shown: SHOWN, qu }));
-    // (beta.11) Details: stick held repeat and smooth glide
-    const dg = await w3.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), out = {};
-      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
-      Shelf._tour.openDetails(); await w(600);
-      const sc = document.querySelector('.details'); out.open = Shelf.getMode() === 'details' && !!sc;
-      if (sc) {
-        const top0 = sc.scrollTop;
-        key('ArrowDown'); await w(200);
-        out.scrolled = sc.scrollTop >= top0;
-        out.hasGTarget = sc._gT != null || sc.scrollTop !== undefined;
-      }
-      Shelf._tour.closeDetails(); await w(400); out.closed = Shelf.getMode() === 'browse';
-      return out; });
-    check('Details (beta.11): opens on game details, pad nav steps within panel with smooth glide target, and closes cleanly',
-      dg.open && dg.closed && dg.hasGTarget, JSON.stringify(dg));
+    check('Beta (Windows): Quick menu → Updates checks now, says a newer beta is out, and A again opens its download page',
+      qu.at === 'upd' && /Check for a newer beta/.test(qu.before) && /1\.82\.0-beta\.2 is out/.test(qu.after) && /example\.com\/releases\/beta\.2/.test(qu.opened) && qu.menuOpen === false, JSON.stringify(qu));
     check('Beta pass (Windows, Switch 2 builds): no script errors', !w3.errors.length, w3.errors.slice(0, 3).join(' | '));
   } catch (e) { check('Beta pass (Windows, Switch 2 builds) ran to the end', false, e && e.stack ? e.stack.split('\n').slice(0, 2).join(' ') : e); }
   await w3.ctx.close();
@@ -307,17 +338,6 @@ module.exports = async function betaPass({ browser, base, check, newPage, OUT })
       key('Enter'); await w(500); out.closed = !(el && el.classList.contains('on')); out.holding = Museum.isHolding(); return out; });
     check('Museum (beta.11): A on a console with no 3D model of its own opens "Add a 3D model" (a file, Sketchfab, Poly Pizza, Not now); Not now closes it',
       am.onConsole && !am.hasModel && am.open && am.rows.length === 4 && /model file on this PC/.test(am.rows[0]) && /Sketchfab/.test(am.rows[1]) && am.last === 'Not now' && am.closed && !am.holding, JSON.stringify(am));
-    // (beta.11) Museum Room menu: dock scroll padding ensures rows scroll clear of the dock
-    const rm = await w4.page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), out = {};
-      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
-      key('Tab'); for (let i = 0; i < 20 && !document.querySelector('#musRoom.on'); i++) await w(150);
-      const el = document.getElementById('musRoom'); out.open = !!(el && el.classList.contains('on'));
-      out.padBot = el ? el.style.scrollPaddingBottom : '';
-      out.padTop = el ? el.style.scrollPaddingTop : '';
-      key('Tab'); await w(300); out.closed = !(el && el.classList.contains('on'));
-      return out; });
-    check('Museum (beta.11): Room menu sets scrollPaddingBottom and scrollPaddingTop so rows stay clear of the dock',
-      rm.open && /px$/.test(rm.padBot) && parseInt(rm.padBot, 10) > 20 && rm.padTop === '10px' && rm.closed, JSON.stringify(rm));
     check('Museum file box pass: no script errors', !w4.errors.length, w4.errors.slice(0, 3).join(' | '));
   } catch (e) { check('Museum file box pass ran to the end', false, e && e.stack ? e.stack.split('\n').slice(0, 2).join(' ') : e); }
   await w4.ctx.close();

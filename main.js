@@ -49,8 +49,9 @@ const wiiumanual = require('./main/wiiumanual');
 const manualcoll = require('./main/manualcoll');
 const manualstudio = require('./main/manualstudio'); // Manual Studio: every manual for a game side by side, per-game locks, per-console language / region
 const launcher = require('./main/launcher');
+const rocket = require('./main/rocket'); // (beta.12) RocketLauncher, Windows
+const romm = require('./main/romm'); // (beta.12) RomM, a self-hosted game library
 const gamewatch = require('./main/gamewatch'); // (beta.12) Seamless play: Steam and store games watched
-const romm = require('./main/romm'); // (upstream beta.12) RomM, a self-hosted game library
 const seamless = require('./main/seamless'); // (beta.12) Seamless play: screen mode, Go to desktop, the launch timeline
 const themes = require('./main/themes');
 const customThemes = require('./main/customthemes'); // (1.76) picture themes the user makes: Custom themes\<name>\
@@ -82,6 +83,7 @@ const manuals = require('./main/manuals');
 const ra = require('./main/ra');
 const companion = require('./main/companion');
 const updates = require('./main/updates'); // (1.82) beta update notice: the public beta page's newest release
+const updateflow = require('./main/updateflow'); // (beta.14) Update now, the safety copy, Bring my setup over, fuller backups
 
 const WINDOWED = process.argv.includes('--windowed');
 let win = null;
@@ -92,16 +94,27 @@ let history = null, histFile = null, histOpen = null;
 function loadHistory() {
   if (history) return history; histFile = path.join(app.getPath('userData'), 'history.json'); history = Object.create(null);
   let raw = null; try { raw = fs.readFileSync(histFile, 'utf8'); } catch {}
-  if (raw != null) { try { const o = JSON.parse(raw); if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) if (v && typeof v === 'object') history[k] = { count: +v.count || 0, ms: +v.ms || 0, last: +v.last || 0 }; }
+  if (raw != null) { try { const o = JSON.parse(raw); if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) if (v && typeof v === 'object') history[k] = histEntry(v); }
     catch (e) { try { fs.copyFileSync(histFile, histFile + '.corrupt-' + Date.now()); } catch {} log('history unreadable, kept a copy', e.message); } }
   return history;
 }
 // temp + rename: a crash or power cut mid-write can't wipe the play history
 function saveHistory() { try { fs.writeFileSync(histFile + '.tmp', JSON.stringify(history)); fs.renameSync(histFile + '.tmp', histFile); } catch (e) { log('history save', e.message); } }
-function historyStart(id) { id = String(id).slice(0, 1024); const h = loadHistory(); const e = h[id] = h[id] || { count: 0, ms: 0, last: 0 }; const prev = { count: e.count, last: e.last }; e.count++; e.last = Date.now(); histOpen = { id, at: Date.now(), prev }; saveHistory(); }
+// (beta.12) each game also keeps when it was first played (first, ms), its longest session (long, ms) and its last
+// sessions (s: [start in seconds, length in seconds], newest last, at most HIST_SESSIONS), so Details' "Your play" can
+// show first played, longest, this month and hours by week. Older files have none of these: they start from now.
+const HIST_SESSIONS = 120;
+function histEntry(v) {
+  const e = { count: +v.count || 0, ms: +v.ms || 0, last: +v.last || 0 };
+  if (+v.first > 0) e.first = +v.first; if (+v.long > 0) e.long = +v.long;
+  if (Array.isArray(v.s)) { const s = v.s.filter(x => Array.isArray(x) && x[0] > 0 && x[1] >= 0).slice(-HIST_SESSIONS).map(x => [Math.round(+x[0]), Math.round(+x[1])]); if (s.length) e.s = s; }
+  return e;
+}
+function historyStart(id) { id = String(id).slice(0, 1024); const h = loadHistory(); const e = h[id] = h[id] || { count: 0, ms: 0, last: 0 }; const prev = { count: e.count, last: e.last, first: e.first }; e.count++; e.last = Date.now(); if (!e.first) e.first = e.last; histOpen = { id, at: Date.now(), prev }; saveHistory(); }
 // the launch never started (the exe couldn't be run): take the play back off, "last played" included
-function historyUndo() { if (!histOpen) return; const { id, prev } = histOpen, h = loadHistory(), e = h[id]; histOpen = null; if (!e || !prev) return; if (!prev.count && !e.ms) delete h[id]; else { e.count = prev.count; e.last = prev.last; } saveHistory(); }
-function historyEnd() { if (!histOpen) return; const h = loadHistory(), e = h[histOpen.id]; if (e) { e.ms += Date.now() - histOpen.at; saveHistory(); } histOpen = null; }
+function historyUndo() { if (!histOpen) return; const { id, prev } = histOpen, h = loadHistory(), e = h[id]; histOpen = null; if (!e || !prev) return; if (!prev.count && !e.ms) delete h[id]; else { e.count = prev.count; e.last = prev.last; if (prev.first) e.first = prev.first; else delete e.first; } saveHistory(); }
+function historyEnd() { if (!histOpen) return; const h = loadHistory(), e = h[histOpen.id]; if (e) { const len = Math.max(0, Date.now() - histOpen.at); e.ms += len; if (len > (e.long || 0)) e.long = len;
+  const s = Array.isArray(e.s) ? e.s : (e.s = []); s.push([Math.round(histOpen.at / 1000), Math.round(len / 1000)]); if (s.length > HIST_SESSIONS) s.splice(0, s.length - HIST_SESSIONS); saveHistory(); } histOpen = null; }
 
 // ---------- trailer window (YouTube embed from the LaunchBox link); Esc or the close button ends it ----------
 let trailerWin = null, coverWindowed = false;
@@ -234,11 +247,18 @@ app.on('second-instance', () => { if (alive() && launcher.isRunning()) { padwatc
 app.commandLine.appendSwitch('disk-cache-size', String(64 * 1024 * 1024));
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
+// (beta.12) a laptop with two graphics chips (Intel + NVIDIA / AMD): Chromium drew on the Intel one, so Automatic picked Low
+// and the shelf lost its effects. (T)rustyShelf is a TV front end; it asks for the strong one, as games do
+if (process.platform === 'win32') app.commandLine.appendSwitch('force_high_performance_gpu');
 // Windows: Chromium stops drawing a window it believes is covered ("native window occlusion"). (T)rustyShelf sits invisible
 // under the fullscreen game while one runs, and after quick open/close runs Chromium sometimes missed it being uncovered
 // again: the screen stayed black until a key was pressed. The shelf pauses its own loops while a game runs (run:aside:
 // controller polling, the theme layer, music), so it doesn't need Chromium's guess.
 if (process.platform === 'win32') app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+// (test.12) Windows: a playing video (Details' trailer, the shelf's preview) was handed to the graphics card as an overlay
+// of its own; the frame Chromium switched to it, the turned 3D case in Details vanished but for its spine (filmed on an
+// NVIDIA card). Videos are drawn with the rest of the page instead: no switch, nothing to drop.
+if (process.platform === 'win32') app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
 protocol.registerSchemesAsPrivileged([{ scheme: 'bsfile', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true, bypassCSP: false } }]);
 
 let rootsCache = null, rootsCfg = null;
@@ -253,9 +273,12 @@ function computeRoots() {
   // ((T)rustyShelf, sassiestrhihno/boxshelf-beta issue 41) RomM's covers and the folder its games go to when their console
   // has no games folder: refused here, the shelf drew made-up boxes for every RomM game
   roots.push(path.join(app.getPath('userData'), 'romm-covers'), path.join(app.getPath('userData'), 'RomM games'));
-  roots.push(...require('./main/music').folders()); // (your own menu music: the page plays these files straight from disk)
   roots.push(path.join(app.getPath('userData'), 'stremio-art'), path.join(app.getPath('userData'), 'commercials')); // the movie shelves' posters and art; the retro TV's ads
   if (paths.artLibrary()) roots.push(paths.artLibrary());
+  // (beta.14) PS3 trophy pictures: RPCS3's trophy folders (dev_hdd0\home, nothing else of RPCS3's) and packs unpacked from games
+  try { const p3 = cfg.systems.ps3 && cfg.systems.ps3.emulator; if (p3) roots.push(path.join(path.dirname(emuPath(p3)), 'dev_hdd0', 'home')); } catch {}
+  roots.push(path.join(app.getPath('userData'), 'trophy-packs'));
+  roots.push(path.join(app.getPath('userData'), 'more-shots')); // (beta.14) Details' extra screenshots (main/moreshots.js)
   if (artstudio.cacheDir()) roots.push(artstudio.cacheDir()); // Art Studio's downloaded candidates (the picker's thumbnails)
   if (manualstudio.cacheDir()) roots.push(manualstudio.cacheDir()); // Manual Studio's first-page previews and PDFs (also read by the PDF helper by address)
   if (cfg.steam.path) roots.push(path.join(steamMain || steamRoot(cfg.steam.path) || cfg.steam.path, 'appcache', 'librarycache'), path.join(app.getPath('userData'), 'steam-art')); // Steam's art cache only, not its config files
@@ -267,8 +290,7 @@ function computeRoots() {
   return roots.filter(Boolean).map(r => { r = path.resolve(r).toLowerCase(); return r.endsWith(path.sep) ? r : r + path.sep; });
 }
 
-const MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml', gif: 'image/gif', mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', glb: 'model/gltf-binary', gltf: 'model/gltf+json', bin: 'application/octet-stream', json: 'application/json',
-  mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac', m4a: 'audio/mp4', aac: 'audio/aac', weba: 'audio/webm' }; // (audio: your own menu music, main/music.js)
+const MIME = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', svg: 'image/svg+xml', gif: 'image/gif', mp4: 'video/mp4', m4v: 'video/mp4', m4a: 'audio/mp4', webm: 'video/webm', mov: 'video/quicktime', glb: 'model/gltf-binary', gltf: 'model/gltf+json', bin: 'application/octet-stream', json: 'application/json', mp3: 'audio/mpeg', ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', wav: 'audio/wav', flac: 'audio/flac', aac: 'audio/aac', weba: 'audio/webm' };
 
 // Covers are asked for at the size they're shown (bsfile://…?t=<height>): big scans (Steam's are 1200×1800) are
 // scaled once, kept in data\thumbs and served from there, so the shelf never decodes or holds full-size images.
@@ -336,19 +358,24 @@ async function serveFile(request) {
 }
 
 const artVer = new Map(); // covers replaced this session (Box art): a new address, so nothing shows the old picture from memory
+// (beta.14) every picture put in place (Box art, the Art Studio, a cover download, a PC cover) gets a new address, and a
+// library scan that started before it isn't handed out for it (libGen, scanOnce): that scan read the folders before the
+// picture was there, so the shelf kept the old one until something else changed
+let libGen = 0;
+function artBump(p) { const k = path.resolve(p).toLowerCase(); artVer.set(k, Math.max(Date.now(), (artVer.get(k) || 0) + 1)); libGen++; }
 function fileUrl(p) { if (!p) return null; const v = artVer.get(path.resolve(p).toLowerCase()); return 'bsfile://local/' + encodeURIComponent(p) + (v ? '?v=' + v : ''); }
 // A game file named by the screen must be one the scanner could have found: inside one of that system's games folders.
 function gameFile(systemId, file) {
   const sc = cfg.systems[systemId]; if (!sc) throw new Error('Unknown system.');
   const f = path.resolve(String(file || '')).toLowerCase();
-  if (!(sc.romDirs || []).some(d => paths.inDir(f, d)) && !paths.inDir(f, rommDir(systemId))) throw new Error('That game is not in a games folder.'); // (upstream beta.12: or RomM's download folder for a console with none)
+  if (!(sc.romDirs || []).some(d => paths.inDir(f, d)) && !paths.inDir(f, rommDir(systemId))) throw new Error('That game is not in a games folder.'); // (beta.12: or RomM's download folder for a console with none)
   return { sc, file: String(file) };
 }
 
 function createWindow() {
   win = new BrowserWindow({
-    width: 1600, height: 900, ...(seamless.savedBounds() || startBounds()), // Settings → Display: opens on the TV chosen there (the main display when it isn't connected); (upstream beta.12) in Seamless play's Window mode, where it was left
-    fullscreen: !WINDOWED && seamless.startFullscreen(cfg.ui.startFullscreen), // (upstream beta.12: Seamless play's Screen mode when it's on)
+    width: 1600, height: 900, ...(seamless.savedBounds() || startBounds()), // Settings → Display: opens on the TV chosen there (the main display when it isn't connected); (beta.12) in Seamless play's Window mode, where it was left
+    fullscreen: !WINDOWED && seamless.startFullscreen(cfg.ui.startFullscreen), // (beta.12: Seamless play's Screen mode when it's on)
     backgroundColor: '#07070c',
     show: false, // shown once its first frame (the logo) is painted: no empty or half-drawn window while it starts
     autoHideMenuBar: true,
@@ -360,7 +387,7 @@ function createWindow() {
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // (beta.9) the screen busy for several seconds without answering (Windows' "not responding"), and when it's back
-  try { let hungAt = 0; win.on('unresponsive', () => { hungAt = Date.now(); log('The screen stopped answering (last:', lastEvent + ')'); }); win.on('responsive', () => { if (hungAt) log('The screen answers again after', Date.now() - hungAt, 'ms'); hungAt = 0; }); } catch {}
+  try { let hungAt = 0; win.on('unresponsive', () => { hungAt = Date.now(); log('The screen stopped answering (last:', lastWhat() + ')'); }); win.on('responsive', () => { if (hungAt) log('The screen answers again after', Date.now() - hungAt, 'ms'); hungAt = 0; }); } catch {}
   win.webContents.on('did-finish-load', () => { scaleSent = ''; applyScale(); });
   // (beta.9) right-click in a text box: Cut / Copy / Paste / Select all, as anywhere else on the PC (an Electron app has no
   // menu of its own, so pasting a key with the mouse did nothing). Only on boxes you can type in; the rest of the screen is unchanged.
@@ -404,6 +431,7 @@ const alive = () => win && !win.isDestroyed(); // the window can be gone already
 function coverForQuit() {
   markEvent('coverForQuit'); quitAt = Date.now(); quitSeq++; seamless.mark('quit: cover up');
   if (!alive()) return;
+  taskbarHide(); // (beta.14) hidden again while the game closes (it was back during play), until the shelf is in front
   // quit while the loading screen was still up: its pending lift must not step (T)rustyShelf aside in the middle of the quit
   if (coverTimer) { clearInterval(coverTimer.keep); clearTimeout(coverTimer); coverTimer = null; }
   try { win.webContents.send('run:quitting'); } catch {} // the shelf gets ready under a black cover while the game closes
@@ -425,6 +453,7 @@ function coverForQuit() {
         if (!alive() || !launcher.isRunning()) { clearQuitCover(); if (alive() && !launcher.isRunning()) { try { win.setAlwaysOnTop(false); } catch {} } return; }
         if (Date.now() - started > 11000) { // still running well past the force-close: give the game the screen back, controller included
           clearQuitCover(); log('Quit: the game is still running, returning to it'); pendingPower = null; quitAt = 0; /* its exit later isn't "N ms after Quit" */
+          if (tbHidden) { tbHidden = false; try { fs.unlinkSync(tbMark()); } catch {} padwatch.taskbar(true); } /* (beta.14) back for play, as when the cover lifts */
           win.setAlwaysOnTop(false); padwatch.cover(false); stepAside(); if (!padwatch.isRunning() && lastPadOpts) watchPad(lastPadOpts); padwatch.front(); setTimeout(() => { if (launcher.isRunning()) padwatch.front(); }, 1500); return; /* the helper may have just restarted */
         }
         win.setAlwaysOnTop(true, 'screen-saver'); win.moveTop(); coverFullSize();
@@ -443,13 +472,17 @@ function coverFullSize() {
 function clearQuitCover() { if (quitCover) { clearInterval(quitCover); quitCover = null; } goneCover = false; }
 // (beta.6) Nothing but (T)rustyShelf and the game on screen: the taskbar is hidden from just before an emulator starts until
 // the shelf is back (an emulator's window that wasn't fullscreen yet, or any more, made Windows raise it over the black
-// cover for a moment, starting and closing). A file marks it hidden: a watchdog process (padwatch.taskbarGuard) puts it
+// cover for a moment, starting and closing). (beta.14) Only while the cover is up: it's shown again as the cover lifts, so
+// the Windows key and alt-tab bring it up during play (Windows keeps it behind a fullscreen game by itself), and hidden
+// again when the quit cover goes up. A file marks it hidden: a watchdog process (padwatch.taskbarGuard) puts it
 // back if (T)rustyShelf crashes or is ended, and the next start does too. Settings → Display → Screen & motion turns it off.
 let tbHidden = false;
 const tbMark = () => path.join(app.getPath('userData'), 'taskbar-hidden');
 const tbWanted = () => process.platform === 'win32' && cfg.ui.hideTaskbar !== false && !seamless.windowMode(); // (beta.12: never in Seamless play's Window mode)
 async function taskbarHide() {
-  if (!tbWanted() || tbHidden) return;
+  if (!tbWanted()) return;
+  // (beta.14) still hidden, but the cover's lift had already let the watchdog go (a Quit in its last 300 ms): armed again
+  if (tbHidden) { try { if (!fs.existsSync(tbMark())) { fs.writeFileSync(tbMark(), String(Date.now())); padwatch.taskbarGuard(process.pid, tbMark()); } } catch {} return; }
   tbHidden = true; try { fs.writeFileSync(tbMark(), String(Date.now())); padwatch.taskbarGuard(process.pid, tbMark()); } catch {} // (the guard: back even if (T)rustyShelf crashes)
   const t0 = Date.now(); const ok = await padwatch.taskbar(false); log('Taskbar hidden for the game', ok ? `(${Date.now() - t0} ms)` : '(no answer)');
 }
@@ -561,9 +594,15 @@ function coverWhileStarting(seconds) {
     //  window for a moment before it hid. It goes back to a window when the game ends: see onExit)
     if (!launcher.isRunning()) { if (wasWindowed) { try { win.setFullScreen(false); } catch {} coverWindowed = false; } return; }
     win.webContents.send('run:ready'); // the loading screen fades to black (.28 s), then (T)rustyShelf steps aside
+    // (beta.14) the taskbar is only hidden while a game starts and closes: its watchdog stops now (marker gone), so it
+    // can't hide it again after it's shown below
+    if (tbHidden) { try { fs.unlinkSync(tbMark()); } catch {} }
     const qs = quitSeq; // Quit pressed in these 300 ms: the quit cover must stay opaque (stepAside made it see-through)
     setTimeout(() => {
     if (!alive() || !launcher.isRunning() || qs !== quitSeq) return;
+    // the taskbar back while the cover is still in front, just before the game is: Windows itself keeps it behind a fullscreen
+    // game (it checks when the active window changes, so it must be shown first), and the Windows key or alt-tab bring it up
+    if (tbHidden && quitSeq === qs) { tbHidden = false; try { fs.unlinkSync(tbMark()); } catch {} padwatch.taskbar(true).then(() => log('Taskbar back for the game (Windows keeps it behind a fullscreen game)')); }
     padwatch.cover(false); // (first: the helper must not pull the cover back over the game)
     win.setAlwaysOnTop(false);
     // the game straight to the front (no win.blur(): Windows hands a blurred window's focus to the next one in line,
@@ -597,13 +636,24 @@ function watchPad(opts) {
     { ...opts, home, nin: true, taskbarHidden: tbHidden, onWindow: opts.appPid ? onGameWindow : undefined, cmdFile: path.join(app.getPath('temp'), `trustyshelf-pad-${process.pid}.txt`), onHome: kind => { homemenu.setMeta({ glyphs: kind || shelfGlyphs }); /* the menu shows the buttons of the pad that opened it (an XInput pad: the shelf's last prompts) */ Promise.resolve(homemenu.open()).catch(e => log('home menu', e && e.message)); }, onButton: (b, d) => homemenu.button(b, d), isMenuOpen: () => homemenu.isOpen(), onFullscreen: opts.appPid ? liftCover : undefined,
       keepUp: () => launcher.isRunning() && !quitCover }); // (beta.10: a helper that dies mid-game is started again, not during a Quit)
 }
+// (beta.12, Linux) a Flatpak emulator that closed at once on a game outside your home folder (an SD card, a USB drive):
+// Flatpak keeps its apps out of those until allowed. The one line that allows it, or '' when that isn't the case
+function flatpakFix(l) {
+  if (!linux.isLinux || !l || !l.exe || !l.rom) return '';
+  const m = /\/flatpak\/exports\/bin\/([\w.-]+)$/.exec(l.exe); if (!m) return '';
+  const home = require('os').homedir(); let rom = path.resolve(l.rom); try { rom = fs.realpathSync(rom); } catch {} // (EmuDeck's ~/Emulation/roms is often a link to the SD card)
+  if (rom.startsWith(home + '/')) return '';
+  const top = (/^(\/run\/media\/[^/]+\/[^/]+|\/run\/media\/[^/]+|\/media\/[^/]+\/[^/]+|\/mnt\/[^/]+)/.exec(rom) || [])[1] || path.dirname(rom);
+  return `flatpak override --user --filesystem='${top.replace(/'/g, "'\\''")}' ${m[1]}`; // (quoted: a drive's name can have spaces)
+}
 function onExit(info) {
   linuxpad.end(); try { presence.clear(); } catch {} try { windowmode.stop(); } catch {} // (beta.9: the Linux pad watcher only runs during a game)
-  markEvent('game exited'); clearQuitCover(); wiimote.resume(); // (the Wii remote back to the shelf, after Dolphin had it)
+  markEvent('game exited'); seamless.mark('game ended'); clearQuitCover(); wiimote.resume(); // (the Wii remote back to the shelf, after Dolphin had it)
+  taskbarHide(); // (beta.14) a game that ended by itself (no quit cover): hidden before the fullscreen shelf comes back, as before
   // (1.82) a game's emulator that closed by itself within 5 s (a missing BIOS, keys or firmware, bad launch options) wasn't a
   // play: the shelf says which emulator closed instead of quietly coming back, and the history isn't touched
   const quick = !!(info && !info.failedToStart && info.code !== -1 && !quitAt && runKind === 'game' && lastLaunch && info.ms < 5000);
-  if (quick) { const def = CONSOLES.find(c => c.id === lastLaunch.systemId); info = { ...info, quick: true, emulatorName: def ? (lastLaunch.exe ? emuName.label(lastLaunch.exe) : emuShown(def, (cfg.systems[def.id] || {}).emulator)) : 'The emulator' }; log('Emulator closed right away:', info.emulatorName, 'code', info.code, info.ms + ' ms'); }
+  if (quick) { const def = CONSOLES.find(c => c.id === lastLaunch.systemId); info = { ...info, quick: true, emulatorName: def ? (lastLaunch.exe ? emuName.label(lastLaunch.exe) : emuShown(def, (cfg.systems[def.id] || {}).emulator)) : 'The emulator', flatpakFix: flatpakFix(lastLaunch) }; log('Emulator closed right away:', info.emulatorName, 'code', info.code, info.ms + ' ms'); }
   if (quitAt) { log('game closed', Date.now() - quitAt, 'ms after Quit' + (Date.now() - quitAt > 2400 ? ' (had to be forced)' : '')); quitAt = 0; }
   padwatch.stop(); homemenu.end(); if (info && (info.failedToStart || info.quick)) historyUndo(); else historyEnd();
   if (coverTimer && coverTimer.keep) clearInterval(coverTimer.keep);
@@ -646,9 +696,13 @@ function watchGaveUp() {
 
 // Freeze watch: if the main process is blocked for more than a quarter second, log it with what was going on
 // (a stall here freezes the shelf's input and window handling too)
-let lagAt = Date.now(), lastEvent = 'start';
-const markEvent = e => { lastEvent = e + ' @' + new Date().toISOString().slice(11, 19); stallwatch.mark(lastEvent); };
-setInterval(() => { const now = Date.now(), lag = now - lagAt - 100; lagAt = now; if (lag > 250) log('freeze watch: main process blocked', lag, 'ms (last:', lastEvent + ')'); }, 100).unref();
+// (perf) also the last call from a screen (handle(): Art Studio, Settings…), so a stall can be put down to what really ran
+let lagAt = Date.now(), lastEvent = 'start', lastAt = 0, lastCall = '', callAt = 0;
+const hms = t => new Date(t).toISOString().slice(11, 19);
+const markEvent = e => { lastEvent = e; lastAt = Date.now(); stallwatch.mark(lastEvent); }; // ((T)rustyShelf: the stall watch hears each step)
+const markCall = n => { lastCall = n; callAt = Date.now(); };
+const lastWhat = () => (lastAt ? lastEvent + ' @' + hms(lastAt) : lastEvent) + (lastCall ? ', last call: ' + lastCall + ' @' + hms(callAt) : '');
+setInterval(() => { const now = Date.now(), lag = now - lagAt - 100; lagAt = now; if (lag > 250) log('freeze watch: main process blocked', lag, 'ms (last:', lastWhat() + ')'); }, 100).unref();
 // (beta.9) what the freeze watch can't see: a helper process of the screen that died (the graphics process above all: a
 // black flash or a stall on screen), and memory use every 15 minutes (a slow leak shows long before it ends in a crash)
 app.on('child-process-gone', (e, d) => { if (!d || d.reason === 'clean-exit') return; log('Helper process gone:', d.type, d.reason, 'code', d.exitCode, d.serviceName || d.name || '');
@@ -688,10 +742,10 @@ function lookAgain(gone) { gone.forEach(d => lookDirs.add(d)); if (lookT) return
     if (still.length < dirs.length) { log('library: a games folder is back, reading it again'); scanForget(); if (alive()) win.webContents.send('library:changed', { back: 1 }); }
     if (still.length) lookAgain(still); }, 60000); }
 async function buildLibrary() {
-  // (upstream beta.12) RomM: the saved copy of its library for this build, and one background sync a little after the first
+  const shelves = [];
+  // (beta.12) RomM: the saved copy of its library for this build, and one background sync a little after the first
   if (rommOn() && !rommLib) await rommLoad();
   if (rommOn() && !rommSyncedOnce) { rommSyncedOnce = true; rommSync(20000); }
-  const shelves = [];
   for (const def of CONSOLES) {
     const sc = cfg.systems[def.id];
     if (!sc || !sc.enabled) continue;
@@ -704,7 +758,7 @@ async function buildLibrary() {
     // and the per-game details with a breath every 25 ms (thousands of games' info lookups in one go stalled it too)
     const games = []; let t0 = Date.now();
     for (const g of await scanSystemAsync(def, sc)) { if (Date.now() - t0 > 25) { await new Promise(r => setImmediate(r)); t0 = Date.now(); }
-      games.push({ ...g, ...(artNameOf(g.id) ? { artName: artNameOf(g.id) } : {}), info: covers.gameInfo(def.id, artNameOf(g.id) || g.title), manualMiss: manualMiss(def.id, g), art: { front: fileUrl(g.art.front), hero: fileUrl(g.art.hero), back: fileUrl(g.art.back), madeBack: g.art.madeBack || undefined, spine: fileUrl(g.art.spine), madeSpine: g.art.madeSpine || undefined, disc: fileUrl(g.art.disc), manual: def.id === 'wiiu' ? await withCoverAsync(def.id, g, (g.art.manual || []).map(fileUrl)) /* (beta.10: async) */ : (g.art.manual || []).map(fileUrl), manualPdf: fileUrl(g.art.manualPdf) } }); }
+      games.push({ ...g, ...(artNameOf(g.id) ? { artName: artNameOf(g.id) } : {}), info: moreShotsInfo(def.id, g, covers.gameInfo(def.id, artNameOf(g.id) || g.title)), manualMiss: manualMiss(def.id, g), art: { front: fileUrl(g.art.front), hero: fileUrl(g.art.hero), back: fileUrl(g.art.back), madeBack: g.art.madeBack || undefined, spine: fileUrl(g.art.spine), madeSpine: g.art.madeSpine || undefined, disc: fileUrl(g.art.disc), manual: def.id === 'wiiu' ? await withCoverAsync(def.id, g, (g.art.manual || []).map(fileUrl)) /* (beta.10: async) */ : (g.art.manual || []).map(fileUrl), manualPdf: fileUrl(g.art.manualPdf) } }); }
     // ((T)rustyShelf, its discussion 31) a games folder that can't be reached (a network drive gone for a moment) gives no
     // games, and the shelf came out empty until the next scan: its games from the last library stay instead, and the
     // folders are looked at again a minute later
@@ -834,6 +888,7 @@ homemenu.init({ padwatch, log, getWin: () => (alive() ? win : null), getUi: () =
     if (['sleep', 'restart', 'shutdown'].includes(action)) { if (alive()) win.webContents.send('shelf:menu', { open: false, action: 'resume' }); return powerAction(action); }
     if (action === 'quitapp') { log('Quit: Exit (T)rustyShelf chosen in the Home menu'); return app.quit(); }
     // (upstream beta.12, Seamless play) Go to desktop: (T)rustyShelf minimised (Guide or the taskbar brings it back, see openShelfMenu)
+    // (beta.12, Seamless play) Go to desktop: (T)rustyShelf minimised (Guide or the taskbar brings it back, see openShelfMenu)
     if (action === 'desktop') { if (alive()) win.webContents.send('shelf:menu', { open: false, action }); if (!(alive() && seamless.goToDesktop(win))) bringBack(); return; }
     if (alive()) { win.webContents.send('shelf:menu', { open: false, action }); bringBack(); }
   } });
@@ -867,11 +922,32 @@ function applyScale() {
 let scaleT = null; const applyScaleSoon = () => { clearTimeout(scaleT); scaleT = setTimeout(applyScale, 150); };
 function powerAction(kind) {
   log('Power:', kind);
+  // (beta.12) Linux / Steam Deck: systemd's own (SteamOS lets the Deck's user suspend, reboot and power off without a password)
+  if (process.platform === 'linux') {
+    const cmd = kind === 'sleep' ? 'suspend' : kind === 'restart' ? 'reboot' : kind === 'shutdown' ? 'poweroff' : '';
+    // (beta.12) a desktop distro may refuse it (polkit asks for a password, or isn't allowed): said on the screen, not only logged
+    const said = { sleep: 'Sleep', restart: 'Restart', shutdown: 'Shut down' }[kind];
+    const fail = m => { log('Power failed', m); try { if (alive()) win.webContents.send('app:notice', `${said} didn't work: this PC didn't allow it. Use your desktop's own power menu.`); } catch {} };
+    if (cmd) try { require('child_process').execFile('systemctl', [cmd], { timeout: 20000 }, (e, _o, se) => { if (e && !/Connection reset|disconnected/i.test(String(se || ''))) fail(String(se || e.message).trim().split('\n')[0]); }); } catch (e) { fail(e.message); }
+    return;
+  }
   if (process.platform !== 'win32') return;
   try {
     if (kind === 'sleep') spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', "Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.Application]::SetSuspendState('Suspend', $false, $false)"], { windowsHide: true, stdio: 'ignore', detached: true }).on('error', e => log('Power failed', e.message)).unref();
     else if (kind === 'restart' || kind === 'shutdown') spawn('shutdown.exe', [kind === 'restart' ? '/r' : '/s', '/t', '0'], { windowsHide: true, stdio: 'ignore', detached: true }).on('error', e => log('Power failed', e.message)).unref();
   } catch (e) { log('Power failed', e.message); }
+}
+// (beta.14, issue #1) the shelf says it sees no controller although Windows has a PlayStation pad connected (some DualSense
+// pads over Bluetooth never reach Chromium): the shelf's helper reads the pad itself and its buttons go to the shelf.
+// Only ever on the shelf: a game's helper never gets it (start() turns it off there; it comes back with the shelf's helper)
+let shelfPadFallback = false;
+const fallbackButton = (b, d) => { if (shelfPadFallback && b !== 'home' && alive() && win.isFocused()) win.webContents.send('pads:fallbackButton', { b, d }); };
+const fallbackOpts = () => ({ home: false, shelf: true, cmdFile: path.join(app.getPath('temp'), `trustyshelf-pad-${process.pid}.txt`), onButton: fallbackButton });
+// with the Home menu off no shelf helper runs: one just for this, while the fallback is on and no game runs
+function ensureFallbackHelper() {
+  if (!shelfPadFallback || process.platform !== 'win32' || launcher.isRunning()) return;
+  if (cfg.ui.homeMenu === false && !padwatch.isRunning()) padwatch.start('none', 900, () => {}, fallbackOpts());
+  padwatch.setShelfPad(true);
 }
 // On the shelf the XInput helper still runs (lightly) so Guide can open the Home menu even though Chromium never sees it
 // ((T)rustyShelf, Boxshelf beta issue 1) a PlayStation pad Chromium never lists (some DualSense pads over Bluetooth): the
@@ -884,17 +960,36 @@ function padFeedKey(name, down) {
 }
 handle('pad:feed', ({ on } = {}) => { if (process.platform !== 'win32') return false; const want = !!on; if (want !== padwatch.feeding()) log('PlayStation pad: ' + (want ? 'the shelf gets nothing from it, reading it directly' : 'the shelf sees it again, direct reading off')); padwatch.setFeed(want); return want; });
 function watchShelf() {
-  if (cfg.ui.homeMenu === false || launcher.isRunning()) return;
-  padwatch.start('none', 900, () => {}, { home: true, backHome: false, taskbarHidden: tbHidden /* (beta.6: kept hidden until you leave the shelf) */, cmdFile: path.join(app.getPath('temp'), `trustyshelf-pad-${process.pid}.txt`),
-    onHome: () => { if (!closeTrailer()) openShelfMenu(); }, onButton: (b, d) => { if (d && (b === 'b' || b === 'back') && !homemenu.isOpen() && closeTrailer()) return; homemenu.button(b, d); }, isMenuOpen: () => homemenu.isOpen(), onPad: padFeedKey });
+  if (launcher.isRunning()) return;
+  if (cfg.ui.homeMenu === false) { ensureFallbackHelper(); return; }
+  // (beta.12) a Guide "press" in the helper's first moment is a stale state (a pad coming up through Steam, the echo of the
+  // Guide that ended a game): it opened the Home menu over the shelf, which then closed again at once
+  const t0 = Date.now();
+  padwatch.start('none', 900, () => {}, { home: true, backHome: false, shelf: true, taskbarHidden: tbHidden /* (beta.6: kept hidden until you leave the shelf) */, cmdFile: path.join(app.getPath('temp'), `trustyshelf-pad-${process.pid}.txt`),
+    onHome: () => { if (Date.now() - t0 < 1500) { log('Guide: ignored just after the controller helper started'); return; } if (!closeTrailer()) openShelfMenu(); },
+    onButton: (b, d) => { if (d && (b === 'b' || b === 'back') && !homemenu.isOpen() && closeTrailer()) return;
+      if (shelfPadFallback && !homemenu.isOpen()) { fallbackButton(b, d); return; } /* (beta.14, #1) */
+      homemenu.button(b, d); }, isMenuOpen: () => homemenu.isOpen(), onPad: padFeedKey /* ((T)rustyShelf) */ });
+  if (shelfPadFallback) padwatch.setShelfPad(true); // (a game's helper turned it off; back on the shelf it's on again)
 }
+handle('pads:fallback', ({ on }) => {
+  on = !!on && process.platform === 'win32'; if (on === shelfPadFallback) return { ok: true, on };
+  shelfPadFallback = on; log(on ? 'Controller: listening for a PlayStation pad the shelf gets nothing from' : 'Controller: the shelf sees a controller itself; direct reading off');
+  if (launcher.isRunning()) return { ok: true, on }; // (a game's helper is running: it's applied when the shelf's comes back)
+  if (on) ensureFallbackHelper();
+  else { padwatch.setShelfPad(false); if (cfg.ui.homeMenu === false && process.platform === 'win32' && !padwatch.focusPending()) padwatch.stop(); } // (the helper ran only for this: with the Home menu off nothing else needs it on the shelf)
+  return { ok: true, on };
+});
 // With the Home menu off no shelf helper follows the game's, and Windows won't let (T)rustyShelf take the focus back by
 // itself: run a short-lived helper just to hand it over (bringBack's request is repeated by a new helper)
 let focusOnlyT = null;
 function focusOnlyHelper() {
-  if (launcher.isRunning() || !padwatch.focusPending()) return;
-  padwatch.start('none', 900, () => {}, { cmdFile: path.join(app.getPath('temp'), `trustyshelf-pad-${process.pid}.txt`) });
-  clearTimeout(focusOnlyT); focusOnlyT = setTimeout(() => { if (!launcher.isRunning() && cfg.ui.homeMenu === false) padwatch.stop(); }, 10000);
+  if (launcher.isRunning()) return;
+  if (!padwatch.focusPending()) { ensureFallbackHelper(); return; }
+  // (beta.14) with the DualSense fallback on, this helper also reads the pad for the shelf, and stays
+  padwatch.start('none', 900, () => {}, shelfPadFallback ? fallbackOpts() : { cmdFile: path.join(app.getPath('temp'), `trustyshelf-pad-${process.pid}.txt`) });
+  if (shelfPadFallback) padwatch.setShelfPad(true);
+  clearTimeout(focusOnlyT); focusOnlyT = setTimeout(() => { if (!launcher.isRunning() && cfg.ui.homeMenu === false && !shelfPadFallback) padwatch.stop(); }, 10000);
 }
 // from Guide: only when (T)rustyShelf itself is what you're looking at; from the shelf's Home key: always
 function openShelfMenu(fromKey) {
@@ -986,6 +1081,7 @@ app.on('before-quit', () => { if (tbHidden) { tbHidden = false; padwatch.stop();
   romWatchers.forEach(w => { try { w.close(); } catch {} }); romWatchers = []; clearTimeout(romWatchT); clearTimeout(iconLateT); Object.values(retestT).forEach(clearTimeout); if (moving) clearTimeout(moving.t); });
 function handle(name, fn) {
   ipcMain.handle(name, async (e, ...args) => {
+    markCall(name);
     try { return { ok: true, data: await fn(...args) }; }
     catch (err) { if ((/^(archive|library|reading):/.test(name) || name === 'art:games') && !err.cancelled) log('IPC', name, 'failed:', err.message || String(err)); return { ok: false, error: err.message || String(err) }; } // (the magazines finder used to fail without a trace)
   });
@@ -998,10 +1094,16 @@ handle('clipboard:text', () => { const { clipboard } = require('electron'); retu
 const builtinModels = (() => { try { return { pc: fs.existsSync(path.join(__dirname, 'renderer', 'models', 'pc.glb')) }; } catch { return {}; } })();
 handle('config:get', () => ({ config: cfg, consoles: CONSOLES, apps: APPS, appRoot: paths.appRoot(), version: appVersion(), hasInfo: covers.hasInfo(), settingsBlocked: config.blocked(), builtinModels }));
 // (1.82) Settings → About: the newest beta (force: ask GitHub now, not the answer from this start) and the page's links
-// (upstream beta.12) the screen mode and the window's place are main's own (F11, Settings → Screen mode): a screen's older copy saved later doesn't undo them
 handle('app:updateCheck', ({ force } = {}) => updates.check(appVersion(), !!force).then(r => ({ ...r, links: updates.LINKS })));
-handle('app:relaunch', () => updates.relaunchApp());
-handle('config:save', next => { if (!next || typeof next !== 'object' || !next.systems || !next.ui) throw new Error('Bad settings.'); scanForget(); return applyCfg({ ...next, art: cfg.art, games: cfg.games, emuSetup: { ...(next.emuSetup || {}), pending: (cfg.emuSetup || {}).pending || [] }, ui: { ...next.ui, sw2Last: cfg.ui.sw2Last, screenMode: cfg.ui.screenMode, windowBounds: cfg.ui.windowBounds }, keys: { ...(next.keys || {}), ...rommKeysFor(next) } }); /* (upstream beta.12: RomM's sign-in is main's: set by pairing, cleared by Sign out, or by the server address changing) */ }); // Art Studio styles and locks change through art:* only: a Settings save with its older copy mustn't undo them. (beta.8) The same for what main itself keeps: each game's own name and emulator (Details → Rename / Emulator), Set up for me's waiting list and Switch 2's last build: a screen's older copy saved later used to undo a rename, or bring back a setup that was already done
+handle('app:relaunch', () => updates.relaunchApp()); // ((T)rustyShelf)
+updateflow.init({ app, handle, log, updates, version: appVersion(), appRoot: () => paths.appRoot(), getCfg: () => cfg, isGameRunning: () => launcher.isRunning(), flushConfig: () => config.flush(), send: (ch, x) => { if (alive()) win.webContents.send(ch, x); },
+  pickFolder: async title => { const r = await openDialog(alive() ? win : undefined, { title, properties: ['openDirectory'] }); return r && !r.canceled && r.filePaths[0] ? String(r.filePaths[0]) : ''; } });
+// (beta.12) the screen mode and the window's place are main's own (F11, Settings → Screen mode): a screen's older copy saved later doesn't undo them
+handle('config:save', next => { if (!next || typeof next !== 'object' || !next.systems || !next.ui) throw new Error('Bad settings.'); scanForget(); return applyCfg({ ...next, art: cfg.art, games: cfg.games, emuSetup: { ...(next.emuSetup || {}), pending: (cfg.emuSetup || {}).pending || [] }, ui: { ...next.ui, sw2Last: cfg.ui.sw2Last, screenMode: cfg.ui.screenMode, windowBounds: cfg.ui.windowBounds }, ...(next.steam && !next.steam.path && steamAuto && cfg.steam && cfg.steam.path === steamAuto ? { steam: { ...next.steam, path: steamAuto } } : {}),
+  keys: { ...(next.keys || {}), ...rommKeysFor(next) } }); }); // (beta.12: RomM's sign-in is main's: set by pairing, cleared by Sign out, or by the server address changing)
+// (beta.12) the Steam folder main found by itself this session: a screen's older copy without it doesn't undo it (a path
+// the player cleared on purpose is one main didn't just find, so it stays cleared)
+let steamAuto = ''; // Art Studio styles and locks change through art:* only: a Settings save with its older copy mustn't undo them. (beta.8) The same for what main itself keeps: each game's own name and emulator (Details → Rename / Emulator), Set up for me's waiting list and Switch 2's last build: a screen's older copy saved later used to undo a rename, or bring back a setup that was already done
 // settings saved (or restored from a backup): store them and put every change into effect now
 function applyCfg(next) { const prev = cfg, hadMenu = cfg.ui.homeMenu !== false; next = rememberEmus(prev, next); const x = o => o && o.systems && o.systems.x360 && o.systems.x360.emulator; if (x(next) !== x(prev)) next = fixXenia(next); /* (the folder walk only when that path changed) */ cfg = persistCfg(config.normalize(next)); i18nMain.setActive(cfg.ui.language === 'pt'); presence.configure({ enabled: cfg.ui.discordPresence, appId: cfg.ui.discordAppId, logger: log }); applyArtLibrary(); applyScale(); setTimeout(watchRoms, 0); if (cfg.ui.wiimote === false) wiimote.stop(); else if (wmReady) wmStart(); /* (Settings → Controller → Wii remote, at once) */
   // Home menu switched on/off: start or stop the shelf's Guide watcher now (not after the next game)
@@ -1047,31 +1149,33 @@ const libCacheFile = () => path.join(app.getPath('userData'), 'library-cache.jso
 // temp (own name per write: two scans can finish together) + rename: a crash mid-write never leaves a cut-off file behind
 let atomicN = 0;
 async function writeAtomic(file, data) { const tmp = `${file}.${process.pid}-${++atomicN}.tmp`; try { await fs.promises.writeFile(tmp, data); await fs.promises.rename(tmp, file); } catch (e) { fs.promises.unlink(tmp).catch(() => {}); throw e; } }
-handle('library:cached', () => { try { return JSON.parse(fs.readFileSync(libCacheFile(), 'utf8')); } catch { return null; } });
+handle('library:cached', async () => { try { return JSON.parse(await fs.promises.readFile(libCacheFile(), 'utf8')); } catch { return null; } }); // (perf: the ~1 MB file read off the main thread)
 // two scans asked for at once (startup + a background job finishing) share one
 // …unless the settings changed after it started (that scan read the old ones): then a fresh one runs after it
 // (compared by the settings a scan reads, not the object: an unrelated save such as the volume replaces cfg too)
-let scanning = null, scanCfg = null, lastLib = null; // lastLib: the shelves of the last scan (Art Studio's game counts)
-const scanSig = () => { try { return JSON.stringify([cfg.systems, cfg.steam, cfg.apps, cfg.ui && cfg.ui.artLibrary]); } catch { return String(Math.random()); } };
+// (beta.14) …or a picture was put in place after it started reading the folders (libGen, artBump): then too. One that hasn't
+// started yet (waiting for the one before it) will see the picture, so it's shared
+let scanning = null, scanCfg = null, scanGen = -1, scanWaits = false, lastLib = null; // lastLib: the shelves of the last scan (Art Studio's game counts)
+const scanSig = () => { try { return JSON.stringify([cfg.systems, cfg.steam, cfg.apps, cfg.ui && cfg.ui.artLibrary, cfg.pc /* (beta.14: a custom game moved to another shelf) */]); } catch { return String(Math.random()); } };
 const scanOnce = () => {
-  if (scanning && scanCfg === scanSig()) return scanning;
+  if (scanning && scanCfg === scanSig() && (scanWaits || scanGen === libGen)) return scanning;
   const prev = scanning || Promise.resolve();
-  const run = prev.catch(() => {}).then(() => { scanCfg = scanSig(); return buildLibrary(); });
-  scanning = run.finally(() => { if (scanning === mine) scanning = null; }); const mine = scanning; scanCfg = scanSig();
+  const run = prev.catch(() => {}).then(() => { if (scanning === mine) scanWaits = false; scanCfg = scanSig(); scanGen = libGen; return buildLibrary(); });
+  scanning = run.finally(() => { if (scanning === mine) scanning = null; }); const mine = scanning; scanCfg = scanSig(); scanWaits = true;
   return scanning;
 };
 handle('library:scan', async (arg) => { const lib = await scanOnce(), json = JSON.stringify(lib); lastLib = lib; artstudio.forget();
   // ifChanged: the shelf already shows last session's library; when nothing changed, say so instead of sending the
   // whole library (about a megabyte) back for the screen to unpack and compare, which stalled the shelf as it appeared
   let same = false; if (arg && arg.ifChanged) { try { same = (await fs.promises.readFile(libCacheFile(), 'utf8')) === json; } catch {} }
-  if (!same) writeAtomic(libCacheFile(), json).catch(() => {}); setTimeout(() => autoCovers(lib), 1500); setTimeout(() => steamFill(lib), 2500); setTimeout(() => wiiuManuals(lib), 3500); setTimeout(() => autoManuals(lib), 6000); return same ? { unchanged: true } : lib; });
+  if (!same) writeAtomic(libCacheFile(), json).catch(() => {}); setTimeout(() => autoCovers(lib), 1500); setTimeout(() => steamFill(lib), 2500); setTimeout(() => wiiuManuals(lib), 3500); setTimeout(() => autoManuals(lib), 6000); setTimeout(() => moreShotsBg(lib), 12000); return same ? { unchanged: true } : lib; });
 // Wii U e-manuals: turn each game's built-in manual into reader pages (once per game, in a hidden window)
 let wiiuBusy = false;
 async function wiiuManuals(lib) {
   const wu = lib.find(s => s.id === 'wiiu'), sc = cfg.systems.wiiu; if (!wu || !sc || wiiuBusy) return;
   wiiuBusy = true; let made = 0;
   const artDirFor = g => paths.manualDirFor(sc, g.file);
-  try { await wiiumanual.collect(wu.games, { artDirFor, baseFor: g => paths.artBase(g.file), render: renderWiiuManual, renderEpub: renderEpubManual, onDone: () => made++ }); }
+  try { await wiiumanual.collect(wu.games.filter(g => g && g.kind !== 'steam' /* (beta.14: not a custom game on this shelf) */), { artDirFor, baseFor: g => paths.artBase(g.file), render: renderWiiuManual, renderEpub: renderEpubManual, onDone: () => made++ }); }
   catch (e) { log('wiiu manuals', e.message); }
   finally { wiiuBusy = false; }
   if (made && alive()) win.webContents.send('library:changed', { manuals: made });
@@ -1213,7 +1317,7 @@ async function fixSpreads() {
       if (!(g.art && (g.art.manual || []).length)) continue;
       if (manualUser) return n; // (beta.9: a Wrong game / Repair press goes first)
       await yieldNow(); await gameIdle(); // one game at a time: checking hundreds of manuals in one go froze the shelf ~0.5 s
-      try { const k = await spreads.splitManual(paths.manualDirFor(sc, g.file), paths.artBase(g.file), makeCropper(), { ls }); if (k) { n++; log('Manual spreads split', path.basename(g.file), '->', k, 'pages'); } }
+      try { await ls.prime(paths.manualDirFor(sc, g.file)); const k = await spreads.splitManual(paths.manualDirFor(sc, g.file), paths.artBase(g.file), makeCropper(), { ls }); if (k) { n++; log('Manual spreads split', path.basename(g.file), '->', k, 'pages'); } }
       catch (e) { log('Manual spreads', path.basename(g.file), e.message); }
     }
   }
@@ -1358,7 +1462,9 @@ async function autoManuals(lib) {
     // aside and looked up again by the passes below
     let rechecked = null; // (its counts go to the shelf's "Manuals checked" message)
     if (cfg.ui.autoManuals !== false) { try { rechecked = await manuals.recheck(sysList(CONSOLES.map(c => c.id)), { cancelled: bgStop, idle: gameIdle, collInfo: key => manualcoll.info(key), locked: (id, f) => manualstudio.isLocked(id, f) || manualstudio.picked(id, f) }); } catch (e) { log('Manual re-check failed', e.message); } }
-    if (cfg.ui.autoManuals !== false) { try { coll = await manualcoll.run(sysList(CONSOLES.map(c => c.id)), { renderPdf: (p, size) => renderPdfPages(p, size || 1600, undefined, undefined, true), crop: makeCropper(), cancelled: bgStop, idle: gameIdle, report: changed, skipSystem: d => manualstudio.prefFor(d.id) !== 'best', locked: (id, f) => manualstudio.isLocked(id, f) || manualstudio.picked(id, f) /* a picked manual: background passes leave it (1.73) */ }); } catch (e) { log('Manual collections failed', e.message); } }
+    markEvent('autoManuals collections');
+    if (cfg.ui.autoManuals !== false) { try { coll =await manualcoll.run(sysList(CONSOLES.map(c => c.id)), { renderPdf: (p, size) => renderPdfPages(p, size || 1600, undefined, undefined, true), crop: makeCropper(), cancelled: bgStop, idle: gameIdle, report: changed, skipSystem: d => manualstudio.prefFor(d.id) !== 'best', locked: (id, f) => manualstudio.isLocked(id, f) || manualstudio.picked(id, f) /* a picked manual: background passes leave it (1.73) */ }); } catch (e) { log('Manual collections failed', e.message); } }
+    markEvent('autoManuals search');
     const r = cfg.ui.autoManuals === false ? { got: 0 } : await manuals.autoFetch(sysList(CONSOLES.map(c => c.id)), { skip: d => d.id === 'wiiu', cancelled: bgStop, idle: gameIdle, prefFor: id => manualstudio.prefFor(id), locked: (id, f) => manualstudio.isLocked(id, f) || manualstudio.picked(id, f) /* a picked manual: background passes leave it (1.73) */ }); // (Manual Studio: each console's language / region; hand-picked manuals left alone)
     const conv = await convertPdfManuals(), split = await fixSpreads();
     const rk = rechecked && rechecked.moved && !rechecked.cancelled && !bgStop() ? { checked: rechecked.checked, moved: rechecked.moved } : undefined; // (not when a Wrong game / Repair press stopped the pass part way: it says so when it's really done)
@@ -1396,6 +1502,16 @@ function backDue(id) {
 function saveBackMemo() { if (backMemo) writeAtomic(backFile(), JSON.stringify(backMemo)).catch(() => {});
 }
 // Games missing a front, back or spine get art fetched in the background (each game at most weekly, see backDue), then the shelf refreshes
+// (beta.14: (T)rustyShelf mustn't cost a game anything) the background box art run pauses while a game runs and carries on
+// once it has ended (checked every 3 s only while paused this way); a run you paused yourself stays paused
+let coversGamePaused = false, coversGameT = 0;
+function coversForGame() {
+  const st = autoState; if (!st || st.paused || coversGamePaused) return;
+  if (!autoPause(true)) return; coversGamePaused = true; log('Auto covers: paused while the game runs'); const at = Date.now();
+  // (a watched Steam / store game only counts as running once its window shows: at least 15 s before carrying on)
+  clearInterval(coversGameT); coversGameT = setInterval(() => { if (launching || launcher.isRunning() || Date.now() - at < 15000) return; clearInterval(coversGameT); coversGameT = 0;
+    if (coversGamePaused) { coversGamePaused = false; if (autoState && autoState.paused) autoPause(false); } }, 3000);
+}
 async function autoCovers(lib) {
   markEvent('autoCovers'); if (artCopy) { try { await artCopy; } catch {} }
   if (cfg.ui.autoCovers === false || coversBusy || autoRunning || artstudio.busy()) return; // (a shelf being restyled: next scan)
@@ -1411,6 +1527,10 @@ async function autoCovers(lib) {
   if (!ids.length) return;
   const list = CONSOLES.filter(d => ids.includes(d.id) && cfg.systems[d.id] && (cfg.systems[d.id].romDirs || []).length).map(def => ({ def, cfg: cfg.systems[def.id] }));
   if (!list.length) return;
+  await gameIdle();
+  // (beta.14: a run due while a game runs starts after it; if another run or a restyle began meanwhile, these games are
+  // left unmarked so the next scan looks at them, instead of being skipped for the session / a week)
+  if (coversBusy || autoRunning || artstudio.busy()) { for (const id of only) { autoTried.delete(id); if (backMemo) delete backMemo[id]; } return; }
   autoRunning = true; coversBusy = true; awake('box art', true); let done, cut = false; autoJob = new Promise(r => { done = r; });
   try {
     log('Auto covers for', ids.join(','));
@@ -1418,8 +1538,12 @@ async function autoCovers(lib) {
     // (beta.10) …with the whole run's count (allDone of allTotal) and whether it's paused, for the shelf's art card
     let sentAt = 0; const doneBy = {}, st = autoState = { paused: false, last: null, t: 0 };
     st.send = () => { try { if (alive()) win.webContents.send('covers:auto', { ...st.last, allDone: Object.values(doneBy).reduce((a, b) => a + b, 0), allTotal: only.size, paused: st.paused }); } catch {} };
+    // (beta.14) a long run shows its pictures as they come (one shelf refresh per 20 s at most, as a restyle does), not
+    // only when every game is done: the cases kept their made-up covers for many minutes
+    let pingGen = libGen, pingAt = Date.now();
     const tell = info => { if (info && info.systemId && info.total) doneBy[info.systemId] = +info.done || 0; st.last = { stage: String(info && info.stage || ''), done: +(info && info.done) || 0, total: +(info && info.total) || 0, system: String(info && info.system || '') };
-      const now = Date.now(); if (now - sentAt < 300 || !alive()) return; sentAt = now; st.send(); };
+      const now = Date.now(); if (libGen !== pingGen && now - pingAt >= 20000 && alive() && !launcher.isRunning()) { /* (never while a game runs: a refresh rescans the folders) */ pingGen = libGen; pingAt = now; artstudio.forget(); win.webContents.send('library:changed', { coversSoFar: 1 }); }
+      if (now - sentAt < 300 || !alive()) return; sentAt = now; st.send(); };
     const rep = await covers.downloadCovers(list, tell, ['front', 'back', 'spine', 'disc'], { only, region: cfg.ui.artRegion, hd: cfg.ui.artHD !== false, ...artOpts(false), tag: 'auto' }); // just the games that are due, not their whole consoles; "HD only" (Settings → Box art) applies here too; a console with an Art Studio style follows it, locked parts are left alone
     cut = !!rep.cancelled;
     try { if (alive()) win.webContents.send('covers:auto', { end: true, got: (rep.systems || []).reduce((a, r) => a + (r.front || 0), 0), full: rep.full || [] }); } catch {}
@@ -1435,14 +1559,14 @@ async function autoCovers(lib) {
 // (beta.10) the shelf's art card: Pause / Resume the background run (covers:cancel { auto } cancels it). Paused, its state is
 // sent again every few seconds (a screen that reloads meanwhile still shows the card, with Resume). false: nothing running
 let autoState = null;
-function autoPause(on) { const st = autoState; if (!st || st.stopped) return false; if (st.paused === !!on) return true; if (!covers.pause('auto', on)) return false; st.paused = !!on; clearInterval(st.t); st.t = on ? setInterval(() => st.send(), 5000) : 0; st.send(); log('Auto covers', on ? 'paused' : 'resumed'); return true; }
-handle('covers:pause', () => ({ ok: autoPause(true) }));
+function autoPause(on) { const st = autoState; if (!st || st.stopped) return false; if (st.paused === !!on) return true; if (!covers.pause('auto', on)) return false; st.paused = !!on; clearInterval(st.t); st.t = on ? setInterval(() => { if (!launcher.isRunning()) st.send(); }, 5000) : 0; st.send(); /* (perf: not repeated to the hidden shelf while a game runs) */ log('Auto covers', on ? 'paused' : 'resumed'); return true; }
+handle('covers:pause', () => { coversGamePaused = false; return { ok: autoPause(true) }; }); // (a Pause you press stays, even if a game had paused the run first)
 handle('covers:resume', () => ({ ok: autoPause(false) }));
 // Made backs: a game with a front but no scanned back anywhere (new consoles above all: hardly any Switch 2 backs are
 // scanned yet) gets one drawn from its own pictures and LaunchBox's details (renderer/img-tools.js back()), saved as
 // "<name>-backmade.jpg" beside its art. The scanner uses it only while there's no real back, and the weekly art check
 // keeps looking for a real one. Settings → Box art → "Make backs for games without one" (ui.makeBacks).
-const BACK_BAND = { xbox: ['#1b1b1b', '#9bd23c', 'XBOX'], sw2: ['#e60012', '#fff', 'Nintendo Switch 2'], sw: ['#e60012', '#fff', 'Nintendo Switch'], ps5: ['#f2f4f8', '#111318', 'PS5'], ps4: ['#1d4ed8', '#fff', 'PS4'], ps3: ['#141414', '#fff', 'PS3'], ps2: ['#1d3fb8', '#fff', 'PlayStation 2'], psp: ['#141414', '#fff', 'PSP'], wii: ['#f2f2f2', '#222', 'Wii'], wiiu: ['#1fa3d9', '#fff', 'Wii U'], gc: ['#3b2a7a', '#fff', 'GameCube'], n3ds: ['#cf0a2c', '#fff', 'Nintendo 3DS'], x360: ['#57b52d', '#fff', 'Xbox 360'] };
+const BACK_BAND = { xbox: ['#1b1b1b', '#9bd23c', 'XBOX'], sw2: ['#e60012', '#fff', 'Nintendo Switch 2'], sw: ['#e60012', '#fff', 'Nintendo Switch'], ps5: ['#f2f4f8', '#111318', 'PS5'], ps4: ['#1d4ed8', '#fff', 'PS4'], ps3: ['#141414', '#fff', 'PS3'], ps2: ['#1d3fb8', '#fff', 'PlayStation 2'], psp: ['#141414', '#fff', 'PSP'], wii: ['#f2f2f2', '#222', 'Wii'], wiiu: ['#1fa3d9', '#fff', 'Wii U'], gc: ['#3b2a7a', '#fff', 'GameCube'], n3ds: ['#cf0a2c', '#fff', 'Nintendo 3DS'], x360: ['#57b52d', '#fff', 'Xbox 360'], xbox: ['#2f8f1f', '#fff', 'Xbox'] };
 let backsBusy = false;
 async function fetchImage(u) {
   const ac = new AbortController(), t = setTimeout(() => ac.abort(), 10000);
@@ -1513,8 +1637,49 @@ async function renderSpine(id, title, front) {
   return Buffer.from(m[1], 'base64');
 }
 artstudio.setMaker({ back: renderBack, spine: renderSpine });
+// (beta.12, Linux Game Mode) the desktop's file dialog can't be driven with a controller there (and may not show at all):
+// every pick opens (T)rustyShelf's own browser on the screen instead (renderer/picker.js). Same answer as showOpenDialog
+const pickWaits = new Map(); let pickSeq = 0;
+ipcMain.on('pick:done', (e, d) => { if (!alive() || e.sender !== win.webContents) return; const id = d && d.id, f = pickWaits.get(id); if (!f) return; pickWaits.delete(id); f(d || {}); });
+// (the page reloaded or went while a pick was open: it can't answer any more, so it counts as cancelled)
+const pickDrop = () => { for (const f of pickWaits.values()) { try { f({}); } catch {} } pickWaits.clear(); };
+let pickHooked = null;
+function pickHook() { if (!alive() || pickHooked === win) return; pickHooked = win; try { win.webContents.on('did-start-navigation', (e, url, inPlace, main) => { if (main !== false && !inPlace) pickDrop(); }); win.webContents.on('render-process-gone', pickDrop); win.on('closed', pickDrop); } catch {} }
+async function openDialog(parent, o) {
+  if (!(linux.isLinux && steamdeck.gameMode() && alive())) return dialog.showOpenDialog(parent, o);
+  pickHook();
+  const props = o.properties || [], id = ++pickSeq, exts = [...new Set((o.filters || []).flatMap(f => (f && f.extensions) || []).map(x => String(x).toLowerCase()))].filter(x => x !== '*');
+  const res = await new Promise(resolve => { pickWaits.set(id, resolve); try { win.webContents.send('pick:open', { id, folder: props.includes('openDirectory'), title: String(o.title || ''), start: String(o.defaultPath || ''), exts }); } catch { pickWaits.delete(id); resolve({}); } });
+  return res && res.path ? { canceled: false, filePaths: [String(res.path)] } : { canceled: true, filePaths: [] };
+}
+// the browser's folder listing: names only, folders first (hidden ones left out), only what the pick can use (folders, and
+// for a file pick the files of its kinds), at most 5000. Read without holding the main process up (a No-Intro or MAME
+// folder has tens of thousands of files)
+const fsCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+handle('fs:list', async ({ dir, folder, exts } = {}) => {
+  if (!linux.isLinux) throw new Error('Only on Linux.');
+  const d = path.resolve(String(dir || require('os').homedir())), parent = path.dirname(d) !== d ? path.dirname(d) : '';
+  let ents; try { ents = await fs.promises.readdir(d, { withFileTypes: true }); } catch (e) { return { dir: d, parent, entries: [], error: e.code === 'EACCES' ? "(T)rustyShelf isn't allowed to look in this folder." : "Couldn't open this folder." }; }
+  const want = Array.isArray(exts) ? exts.map(x => String(x).toLowerCase()).filter(x => x && x !== 'exe') : [], keep = n => { if (folder) return false; if (!want.length) return true; const m = /\.([^.]+)$/.exec(n); return !!m && want.includes(m[1].toLowerCase()); };
+  const out = [];
+  for (const en of ents) { if (en.name.startsWith('.')) continue; let isDir = en.isDirectory(); if (en.isSymbolicLink()) { try { isDir = (await fs.promises.stat(path.join(d, en.name))).isDirectory(); } catch { continue; } } if (isDir || keep(en.name)) out.push({ n: en.name, d: isDir }); }
+  out.sort((a, b) => (b.d - a.d) || fsCollator.compare(a.n, b.n));
+  return { dir: d, parent, entries: out.slice(0, 5000), more: Math.max(0, out.length - 5000) };
+});
+// the browser's places: home, the SD card / USB drives, EmuDeck's and RetroDECK's folders, Applications, Downloads (the ones there)
+handle('fs:places', () => {
+  if (!linux.isLinux) return [];
+  const os = require('os'), h = os.homedir(), user = os.userInfo().username, out = [], add = (label, p) => { try { if (fs.statSync(p).isDirectory() && !out.some(x => x.path === p)) out.push({ label, path: p }); } catch {} };
+  add('Home', h);
+  for (const base of ['/run/media/' + user, '/run/media', '/media/' + user]) { let L = []; try { L = fs.readdirSync(base, { withFileTypes: true }); } catch {} for (const e of L) if (e.isDirectory() && e.name !== user) add(/^mmcblk/.test(e.name) ? 'SD card' : e.name, path.join(base, e.name)); }
+  add('Emulation (EmuDeck)', path.join(h, 'Emulation')); add('RetroDECK', path.join(h, 'retrodeck')); add('Applications', path.join(h, 'Applications'));
+  add('Downloads', path.join(h, 'Downloads')); add('Desktop', path.join(h, 'Desktop'));
+  // (hidden folders aren't listed: the Flatpak emulators' own folder gets a place, so one can be picked as the emulator)
+  add('Flatpak apps', path.join(h, '.local/share/flatpak/exports/bin')); add('Flatpak apps (system)', '/var/lib/flatpak/exports/bin'); add('Whole drive', '/');
+  return out;
+});
 handle('dialog:pick', async ({ kind, title, defaultPath, filters, multi }) => {
-  const r = await dialog.showOpenDialog(win, {
+  const r = await openDialog(win, {
     title, defaultPath,
     properties: kind === 'folder' ? ['openDirectory'] : multi ? ['openFile', 'multiSelections'] : ['openFile'], // (beta.7) multi: Add games → Add several programs
     // (Linux: programs have no .exe, so a "Programs" filter would hide every emulator: there it shows all files)
@@ -1523,6 +1688,7 @@ handle('dialog:pick', async ({ kind, title, defaultPath, filters, multi }) => {
   // ((T)rustyShelf, issue 4) the keys back on the page: after the file window closed, Page Up / Page Down and the arrows did
   // nothing in the list it filled (only the mouse scrolled it) until the page was clicked
   try { if (alive()) { win.focus(); win.webContents.focus(); } } catch {}
+  if (!r.canceled) for (const f of r.filePaths || []) { pickedFiles.add(path.resolve(f).toLowerCase()); if (pickedFiles.size > 200) pickedFiles.delete(pickedFiles.values().next().value); }
   return r.canceled ? null : multi ? r.filePaths : r.filePaths[0];
 });
 // ---------- ((T)rustyShelf issue 7) the PC kept awake while a long job runs: a box art download, an export or import, a
@@ -1543,6 +1709,7 @@ const awakeState = () => ({ on: awakeId != null, jobs: [...awakeJobs.keys()] });
 function awake(job, on) { const n = (awakeJobs.get(job) || 0) + (on ? 1 : -1); if (n > 0) awakeJobs.set(job, n); else awakeJobs.delete(job); awakeApply(); }
 async function whileAwake(job, fn) { awake(job, true); try { return await fn(); } finally { awake(job, false); } }
 handle('awake:state', () => awakeState());
+const pickedFiles = new Set(); // (beta.14) files you chose in this picker: only those can be previewed before they're saved (customThemes:previewUrl)
 // ---------- (beta.7) Add games (main/addgames.js): a folder of games scanned; Playnite's library read (experimental) ----------
 let lastScannedCovers = new Set();
 handle('games:scanFolder', async ({ root }) => {
@@ -1570,8 +1737,8 @@ handle('games:covers', async ({ items }) => {
   const ok = new Set([...(pnPlan ? pnPlan.pc.flatMap(g => [g.cover, g.bg]).filter(Boolean) : []), ...(lastScannedCovers || [])].map(f => path.resolve(f).toLowerCase())); let n = 0;
   const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'game';
   for (const it of (Array.isArray(items) ? items : []).slice(0, 2000)) { const f = it && String(it.file || ''); if (!f || !ok.has(path.resolve(f).toLowerCase())) continue;
-    try { await pccovers.own('custom-' + slug(it.id), f); n++; } catch (e) { log('Imported cover', e.message); } }
-  if (n && alive()) win.webContents.send('library:changed', { pcCover: 1 }); return n;
+    try { await pccovers.own('custom-' + slug(it.id), f); pcCoverBump('custom-' + slug(it.id)); n++; } catch (e) { log('Imported cover', e.message); } }
+  if (n) { scanCfg = null; if (alive()) win.webContents.send('library:changed', { pcCover: 1 }); } return n;
 });
 // Xenia Manager picked instead of Xenia itself: the setting switches to the real emulator. Done on the config as it is
 // loaded and saved (never in place during a scan): Settings gets the fixed path back from its save, so its own copy
@@ -1614,7 +1781,7 @@ handle('game:emulator', async ({ id }) => {
   const r = await dialog.showMessageBox(alive() ? win : undefined, { type: 'question', title: 'Emulator for this game', message: 'Which emulator should this game use?', detail, buttons, defaultId: 0, cancelId: buttons.length - 1, noLink: true });
   const act = acts[r.response] || 'cancel'; let exe = '';
   if (act === 'cancel') return { ok: false, canceled: true, games: cfg.games };
-  if (act === 'pick') { const f = await dialog.showOpenDialog(alive() ? win : undefined, { title: `Emulator for this game (${shelfEmu} or a build of it)`, defaultPath: cur || shelfExe || undefined, properties: ['openFile'], filters: linux.isLinux ? [{ name: 'All files', extensions: ['*'] }, { name: 'AppImages', extensions: ['AppImage', 'appimage'] }] : [{ name: 'Programs', extensions: ['exe'] }, { name: 'All files', extensions: ['*'] }] }); if (f.canceled || !f.filePaths || !f.filePaths[0]) return { ok: false, canceled: true, games: cfg.games }; exe = f.filePaths[0]; }
+  if (act === 'pick') { const f = await openDialog(alive() ? win : undefined, { title: `Emulator for this game (${shelfEmu} or a build of it)`, defaultPath: cur || shelfExe || undefined, properties: ['openFile'], filters: linux.isLinux ? [{ name: 'All files', extensions: ['*'] }, { name: 'AppImages', extensions: ['AppImage', 'appimage'] }] : [{ name: 'Programs', extensions: ['exe'] }, { name: 'All files', extensions: ['*'] }] }); if (f.canceled || !f.filePaths || !f.filePaths[0]) return { ok: false, canceled: true, games: cfg.games }; exe = f.filePaths[0]; }
   if (act === 'sugg') exe = sugg;
   const games = { ...(cfg.games || {}) };
   if (act === 'default' || (exe && path.resolve(exe).toLowerCase() === path.resolve(shelfExe || '.').toLowerCase())) { const o = { ...(games[id] || {}) }; delete o.emulator; if (Object.keys(o).length) games[id] = o; else delete games[id]; } else games[id] = { ...(games[id] || {}), emulator: exe }; // (beta.8: the game's own name stays)
@@ -1689,15 +1856,30 @@ handle('launch:game', async ({ systemId, file, emulator }) => {
   if (systemId === 'sw2' && !paths.isFile(sc.emulator)) { const b = (await nx2.builds(sw2Roots())).filter(x => !/\.nup$/i.test(file) || x.nup).sort((a, c) => c.date - a.date)[0]; if (b) sc = { ...sc, emulator: b.exe }; }
   }
   if (launching || launcher.isRunning()) throw new Error(launcher.busyMessage()); // (beta.10: names what's running)
-  launching = true;
+  launching = true; coversForGame();
   try {
-    // (upstream beta.12) a RomM game not on this PC yet: downloaded first (its progress on the boot slide), then started like any game
+    // (beta.12) a RomM game not on this PC yet: downloaded first (its progress on the boot slide), then started like any game
     if (!paths.isFile(file) && !paths.isDir(file) && rommOn()) { const got = await rommFetch(systemId, file); if (got) { file = got; if (alive()) win.webContents.send('library:changed', { romm: 1 }); } }
     return await launchGameNow(systemId, file, sc);
   } finally { launching = false; }
 });
 // (beta.6) RetroArch's cores: <its folder>\cores\<core>_libretro.dll, or the folder its own settings name
 // (retroarch.cfg's libretro_directory; ":" there means RetroArch's own folder)
+// (beta.11) the standalone emulators a retro shelf can use, by program name, and the options each one takes (DeSmuME and
+// VisualBoyAdvance-M have no reliable fullscreen option: they open the game in their own window, fullscreen per their settings)
+// ((T)rustyShelf, beta discussion 15) BizHawk (EmuHawk: --fullscreen), Gopher64 (--fullscreen) and RAProject64 / Project64 (the
+// game alone: fullscreen per their own settings)
+const ALT_ARGS = [[/desmume/i, '"{rom}"'], [/visualboyadvance|vbam/i, '"{rom}"'], [/mgba/i, '-f "{rom}"'], [/melonds/i, '-f "{rom}"'], [/duckstation/i, '-fullscreen -batch -nogui -- "{rom}"'],
+  [/emuhawk/i, '--fullscreen "{rom}"'], [/gopher64/i, '--fullscreen "{rom}"'], [/^(rap64|project64)/i, '"{rom}"'], [/flycast/i, '"{rom}"'],
+  // (ShayneVi's fork) the other standalone emulators RetroBat starts these consoles in, with the options its emulatorLauncher
+  // gives them: Mesen 2, Mednafen, MagicEngine (pce.exe), Kega Fusion, jgenesis, Snes9x, Stella, Redream, Kronos, simple64,
+  // and 3DNes (its 1.x builds take the game as --r=; 2.0 and later have no command line and open on their menu)
+  [/^mesen/i, '--fullscreen "{rom}"'], [/^mednafen/i, '-video.fs 1 "{rom}"'], [/^pce\.exe$/i, '"{rom}"'], [/^fusion\.exe$/i, '-auto -fullscreen "{rom}"'],
+  [/^jgenesis/i, '-f "{rom}"'], [/^snes9x/i, '"{rom}"'], [/^stella/i, '-fullscreen 1 "{rom}"'], [/^redream/i, '"{rom}"'], [/^kronos/i, '-a -f -i "{rom}"'],
+  [/^simple64/i, '--nogui "{rom}"'], [/^3dnes/i, '"--r={rom}"']];
+// (ShayneVi's fork) a shelf's own list of other emulators and their options (renderer/systems-more.js: alt), checked first:
+// Demul takes the board's name (-run=naomi), so the same program needs other options on another shelf
+const altMatch = (pat, b) => { const p = String(pat); if (p.startsWith('re:')) { try { return new RegExp(p.slice(3), 'i').test(b); } catch { return false; } } return p.toLowerCase() === b.toLowerCase(); };
 const RA_CORE_NAME = { swanstation: 'SwanStation', mesen: 'Mesen', snes9x: 'Snes9x', mupen64plus_next: 'Mupen64Plus-Next', gambatte: 'Gambatte', mgba: 'mGBA', melondsds: 'melonDS DS', genesis_plus_gx: 'Genesis Plus GX', flycast: 'Flycast',
   mednafen_saturn: 'Beetle Saturn', mednafen_pce_fast: 'Beetle PCE Fast', fbneo: 'FinalBurn Neo', picodrive: 'PicoDrive', stella: 'Stella', handy: 'Handy', mednafen_wswan: 'Beetle Cygne', mednafen_ngp: 'Beetle NeoPop', dosbox_pure: 'DOSBox Pure' };
 // ((T)rustyShelf, its discussions #10) the core this console runs in: the one picked in Settings (systems.<id>.raCore, one
@@ -1716,6 +1898,9 @@ function retroCore(exe, core) {
 }
 async function launchGameNow(systemId, file, sc) {
   if (systemId === 'ps4' && /\.pkg$/i.test(file)) throw new Error('This PS4 game is still a .pkg package, which shadPS4 can\'t run. Extract it to a folder first (current shadPS4 builds no longer install packages themselves) with a PKG extractor such as PKG Editor or the ShadPS4Plus pkg_extractor, into a folder inside your PS4 games folder. Once that folder has an eboot.bin in it, the game shows up here as installed.');
+  // (beta.12, Windows) a console started through RocketLauncher: its own path (launchViaRocket); none of the emulator
+  // preparation below applies, RocketLauncher picks and starts the emulator itself
+  if (rocket.useFor(systemId, cfg)) { const via = await launchViaRocket(systemId, file, sc); if (via) return via; }
   if (systemId === 'x360') sc.emulator = emucfg.resolveExe('x360', sc.emulator).exe; // (sc is this launch's copy: the saved setting is fixed on load / save)
   // (1.82) no emulator, or one that's gone: say which console and emulator, before anything is prepared for it (Dolphin's
   // settings, a 3DS .cia installed into Azahar's folder)
@@ -1746,21 +1931,6 @@ async function launchGameNow(systemId, file, sc) {
   // (beta.8) Switch through Ryujinx (EmuDeck's usual pick): its own options, not Eden's / Citron's "-f -g" (an edited
   // command line is left as it is)
   if (systemId === 'sw' && /ryujinx|ryubing/i.test(path.basename(sc.emulator || '')) && /^\s*-f\s+-g\s+"\{rom\}"\s*$/.test(sc.gameArgs || '')) { sc = { ...sc, gameArgs: '--fullscreen "{rom}"' }; log('Switch launch: Ryujinx options'); }
-// (beta.11) the standalone emulators a retro shelf can use, by program name, and the options each one takes (DeSmuME and
-// VisualBoyAdvance-M have no reliable fullscreen option: they open the game in their own window, fullscreen per their settings)
-// ((T)rustyShelf, beta discussion 15) BizHawk (EmuHawk: --fullscreen), Gopher64 (--fullscreen) and RAProject64 / Project64 (the
-// game alone: fullscreen per their own settings)
-const ALT_ARGS = [[/desmume/i, '"{rom}"'], [/visualboyadvance|vbam/i, '"{rom}"'], [/mgba/i, '-f "{rom}"'], [/melonds/i, '-f "{rom}"'], [/duckstation/i, '-fullscreen -batch -nogui -- "{rom}"'],
-  [/emuhawk/i, '--fullscreen "{rom}"'], [/gopher64/i, '--fullscreen "{rom}"'], [/^(rap64|project64)/i, '"{rom}"'], [/flycast/i, '"{rom}"'],
-  // (ShayneVi's fork) the other standalone emulators RetroBat starts these consoles in, with the options its emulatorLauncher
-  // gives them: Mesen 2, Mednafen, MagicEngine (pce.exe), Kega Fusion, jgenesis, Snes9x, Stella, Redream, Kronos, simple64,
-  // and 3DNes (its 1.x builds take the game as --r=; 2.0 and later have no command line and open on their menu)
-  [/^mesen/i, '--fullscreen "{rom}"'], [/^mednafen/i, '-video.fs 1 "{rom}"'], [/^pce\.exe$/i, '"{rom}"'], [/^fusion\.exe$/i, '-auto -fullscreen "{rom}"'],
-  [/^jgenesis/i, '-f "{rom}"'], [/^snes9x/i, '"{rom}"'], [/^stella/i, '-fullscreen 1 "{rom}"'], [/^redream/i, '"{rom}"'], [/^kronos/i, '-a -f -i "{rom}"'],
-  [/^simple64/i, '--nogui "{rom}"'], [/^3dnes/i, '"--r={rom}"']];
-// (ShayneVi's fork) a shelf's own list of other emulators and their options (renderer/systems-more.js: alt), checked first:
-// Demul takes the board's name (-run=naomi), so the same program needs other options on another shelf
-const altMatch = (pat, b) => { const p = String(pat); if (p.startsWith('re:')) { try { return new RegExp(p.slice(3), 'i').test(b); } catch { return false; } } return p.toLowerCase() === b.toLowerCase(); };
   // (beta.11) a retro shelf started in another standalone emulator than the one its options are for (DeSmuME on the DS
   // shelf was handed melonDS's -f, which it refuses; mGBA or VisualBoyAdvance-M on a Game Boy shelf): that emulator's own
   // options, as long as the shelf's options are still the default ones (an edited command line is left as it is)
@@ -1785,9 +1955,9 @@ const altMatch = (pat, b) => { const p = String(pat); if (p.startsWith('re:')) {
   let r; try { r = launcher.launchGame(sc, rom, onExit, extra, env); } catch (e) { wiimote.resume(); taskbarShow('the game did not start'); throw e; } runKind = 'game'; pendingPower = null; launcher.setRunningName(gameTitleOf(systemId, file)); if (linux.isLinux) linuxpad.begin(() => closeGame()); // (beta.9: hold Select + Start to close it)
   // (Dolphin: once it has the remote, (T)rustyShelf listens alongside for a held Home; listening only, nothing is sent)
   if (systemId === 'gc' || systemId === 'wii' || /dolphin/i.test(path.basename(sc.emulator || ''))) setTimeout(() => { if (launcher.isRunning()) wiimote.watch(); }, 4000);
-  lastLaunch = { systemId, at: Date.now(), exe: sc.emulator }; historyStart(systemId + ':' + file); // (exe: the build that ran, named if it closes right away)
+  lastLaunch = { systemId, at: Date.now(), rom: String(rom || ''), exe: String(sc.emulator || '') }; historyStart(systemId + ':' + file); // (beta.12: the game and emulator, for the Linux Flatpak hint)
   const def = CONSOLES.find(c => c.id === systemId);
-  if (cfg.ui.homeMenu !== false) homemenu.begin({ systemId, exe: sc.emulator, systemName: def ? def.name : systemId, hotkeys: sc.hotkeys });
+  if (cfg.ui.homeMenu !== false) homemenu.begin({ systemId, exe: sc.emulator, systemName: def ? def.name : systemId, hotkeys: sc.hotkeys, file });
   try { presence.setGame(require('./main/scanner').cleanTitle(String(file)).title, def ? def.name : systemId); } catch {} // (Discord: "Playing …")
   const base = ipl ? (sc.iplCoverSeconds ?? 2.5) : (+sc.coverSeconds || 0);
   // the loading screen now lifts the moment the game's window is up and fullscreen; the per-console seconds (plus a
@@ -1808,28 +1978,31 @@ const altMatch = (pat, b) => { const p = String(pat); if (p.startsWith('re:')) {
   if (!(cover > 0)) for (const ms of [2500, 4500]) setTimeout(() => { if (seq === noCoverSeq && qs === quitSeq && launcher.isRunning()) { padwatch.front(); homemenu.ready(); homemenu.raise(); } }, ms);
   return { ...r, cover };
 }
-// (busy check first: a .cia still installing, or a game running, must not have its emulator's settings rewritten under it)
-const busyCheck = () => { if (launching || launcher.isRunning()) throw new Error(launcher.busyMessage()); }; // (beta.10: names what's running)
-// (beta.10) a game's title for that message: the shelf's (the last scan), else its file or folder name, never a path
-function gameTitleOf(systemId, file) { try { const s = (lastLib || []).find(x => x.id === systemId), lo = String(file).toLowerCase(), g = s && (s.games || []).find(x => String(x.file || '').toLowerCase() === lo); if (g && g.title) return String(g.title); } catch {}
-  const f = String(file || ''), b = path.basename(f); return /^(main|.+\.rpx)$/i.test(b) ? path.basename(path.dirname(path.dirname(f))) : /^(eboot\.bin|default\.xex)$/i.test(b) ? path.basename(path.dirname(f)) : path.basename(b, path.extname(b)); } // (a Wii U code\x.rpx, a Switch 2 exefs\main: the game's folder)
-handle('launch:emulator', async ({ systemId }) => { let sc = cfg.systems[systemId]; if (!sc) throw new Error('Unknown system.'); const def = CONSOLES.find(c => c.id === systemId); const emu = sc.emulator || (def && def.retro && cfg.retroarch ? cfg.retroarch : ''); busyCheck(); sc = { ...sc, emulator: emuPath(emu) }; const wii = systemId === 'gc' || systemId === 'wii' || /dolphin/i.test(path.basename(sc.emulator || '')); if (wii) { launching = true; try { await wiimote.pause(); } finally { launching = false; } } /* (beta.8: a second press while the Wii remote lets go is refused, as for games) */ /* (Dolphin: the Wii remote is its) */ if (systemId === 'ps5') { const ui = ['kyty_launcher.exe', 'launcher.exe'].map(n => path.join(path.dirname(sc.emulator || ''), n)).find(paths.isFile); if (ui) sc.emulator = ui; } /* (PS5: kyty_emulator needs a game; the emulator on its own is Kyty's launcher) */ emucfg.beforeLaunch(systemId, sc.emulator, { quitCombo: cfg.ui.quitCombo === false ? null : (cfg.ui.quitComboKeys || 'l3+r3') }); taskbarShow('an emulator in its own window'); /* (beta.10: still hidden from the last game, it stayed gone over the emulator's window) */ let r; try { r = launcher.launchEmulator(sc, onExit); } catch (e) { if (wii) wiimote.resume(); throw e; } /* (1.82: a missing exe no longer leaves the remote paused) */ runKind = 'emulator'; pendingPower = null; lastLaunch = { systemId, at: Date.now(), exe: sc.emulator }; { const def = CONSOLES.find(c => c.id === systemId); if (def && def.emulatorName) launcher.setRunningName(def.emulatorName); } watchPad(); return r; });
-handle('launch:app', async ({ appId, link }) => {
-  const a = cfg.apps[appId]; if (!a) throw new Error('Unknown app.'); busyCheck();
-  const args = appId === 'stremio' && /^stremio:\/\/\/detail\/[^\s"]+$/.test(String(link || '')) ? [String(link)] : []; // a title from the museum's movie shelves opens on its page
-  if (a.fullscreen !== false) { launching = true; try { await taskbarHide(); } finally { launching = false; } } // (beta.6; an app kept in a window keeps the taskbar. launching: a second press meanwhile is refused)
-  else taskbarShow('an app in a window'); // (beta.10: still hidden from the last game, it stayed gone over the app's window)
-  let r; try { r = launcher.launchApp(a.path, onExit, args); } catch (e) { taskbarShow('the app did not start'); throw e; } runKind = 'app'; pendingPower = null;
-  // Media apps don't speak controller: drive the pointer from the pad and press the fullscreen key once the window is up.
-  const meta = APPS.find(x => x.id === appId); if (meta && meta.name) launcher.setRunningName(meta.name);
-  if (cfg.ui.homeMenu !== false) homemenu.begin({ systemId: 'media', exe: a.path, systemName: 'Media', title: meta ? meta.name : appId, hotkeys: {} });
-  watchPad({ mouse: a.padMouse === true, appPid: r.pid, fullscreenKey: a.fullscreen === false ? null : (a.fullscreenKey || 'F11'), home: true });
-  // Same loading screen as the games: it stays in front while the app's window opens (windowed at first) and goes
-  // fullscreen, and lifts as soon as the app is fullscreen (padwatch GAMEFS); the seconds are only the latest it waits
-  const cover = coverWhileStarting(a.fullscreen === false ? 4 : (+a.coverSeconds || 15));
-  return { ...r, cover };
-});
-// ---------- (upstream beta.12) RomM, a self-hosted game library (main/romm.js) ----------
+// (beta.12, Windows) Play through RocketLauncher (docs/ROCKETLAUNCHER-PLAN.md): it brings its fade, bezels and pause menu
+// and starts the emulator set up in RocketLauncherUI; (T)rustyShelf waits on it like on any game (Home menu, playtime, the
+// return). (T)rustyShelf's own cover lifts at once (RocketLauncher's fade takes over) and it's never named as -f, so
+// RocketLauncher leaves its window alone. "Every console": a console RocketLauncher has no system for keeps its
+// emulator (null back: the usual launch)
+async function launchViaRocket(systemId, file, sc) {
+  const exe = cfg.rocket && cfg.rocket.exe;
+  if (!exe || !paths.isFile(exe)) throw new Error("RocketLauncher isn't where Settings → Consoles says. Find it again there, or start this console with its emulator.");
+  const list = await rocket.systems(exe), system = String(sc.rocketSystem || '').trim() || rocket.nameFor(systemId, list);
+  const a = rocket.argsFor({ system, file, list, plugin: cfg.rocket.frontend || '' });
+  if (!a.known && cfg.rocket.mode === 'all' && sc.viaRocket !== true) return null;
+  if (a.known && a.ready === false) throw new Error(`RocketLauncher has no emulator set for ${system} yet. Set one in RocketLauncherUI, or start this console with its emulator (Settings → Consoles).`);
+  await taskbarHide();
+  const t0 = Date.now();
+  const done = info => { rocket.lastError(exe, t0).then(err => { if (err && info && !info.error && info.code !== -1) log('RocketLauncher said:', err); onExit(err && info && !info.error ? { ...info, error: 'RocketLauncher: ' + err } : info); }, () => onExit(info)); };
+  let r; try { r = launcher.launchRocket(exe, a.args, done); } catch (e) { taskbarShow('the game did not start'); throw e; }
+  runKind = 'game'; pendingPower = null; launcher.setRunningName(gameTitleOf(systemId, file));
+  log('RocketLauncher launch:', systemId, '-s', system, a.inRoms ? '(by name)' : '(by path)');
+  lastLaunch = { systemId, at: Date.now() }; historyStart(systemId + ':' + file);
+  const def = CONSOLES.find(c => c.id === systemId);
+  if (cfg.ui.homeMenu !== false) homemenu.begin({ systemId, exe, systemName: def ? def.name : systemId, hotkeys: {}, file });
+  watchPad({ appPid: r.pid, home: true });
+  return { ...r, cover: coverWhileStarting(1) };
+}
+// ---------- (beta.12) RomM, a self-hosted game library (main/romm.js) ----------
 // Its games join their console's shelf at the place they'll have once downloaded (<the console's first games folder>\
 // <RomM's file name>, so favourites and playtime carry over), with a cloud badge until then. Play downloads one first,
 // its progress on the boot slide, B cancels (the part kept for a resume). The library is the saved copy at once and a
@@ -1908,9 +2081,47 @@ handle('romm:pairCode', async ({ code } = {}) => { rommApply(); const r = await 
 handle('romm:test', async () => { rommApply(); return romm.test(); });
 handle('romm:sync', async () => { const r = await rommSync(0); return r ? { ok: !r.error, count: r.count, offline: !!r.offline, error: r.error || null } : { ok: false, error: rommOn() ? 'busy' : 'not paired' }; });
 handle('romm:forget', async () => { await romm.forget().catch(() => {}); rommLib = null; rommSaveToken(''); if (alive()) win.webContents.send('library:changed', { romm: 1 }); return true; });
+// (beta.12) Close Steam, from the card after a Steam game when Steam still holds the controller: Steam's own exit link,
+// so it closes the way its menu would (not while a game (T)rustyShelf watches is still running)
+handle('steam:exit', async () => { if (launcher.isRunning()) throw new Error('A game is still running.'); await shell.openExternal('steam://exit'); log('Steam: asked to close (it was holding the controller)'); return true; });
+// Settings → Consoles: RocketLauncher found on this PC (its path, or ''), and its systems with the name each console
+// would use (no ROM paths go to the page: a count only)
+handle('rocket:find', async () => process.platform === 'win32' ? rocket.find() : '');
+handle('rocket:systems', async ({ exe } = {}) => {
+  const e = String(exe || (cfg.rocket && cfg.rocket.exe) || ''); if (process.platform !== 'win32' || !e || !paths.isFile(e)) return { list: [], names: {} };
+  const list = await rocket.systems(e, true), names = {};
+  for (const c of CONSOLES) { const n = rocket.nameFor(c.id, list); const s = list.find(x => x.name === n); names[c.id] = { name: n, known: !!s, ready: s ? s.ready : false, folders: s ? s.romPaths.length : 0,
+    matches: !!(s && (((cfg.systems[c.id] || {}).romDirs) || []).some(d => s.romPaths.some(p => path.resolve(p).toLowerCase() === path.resolve(emuPath(d) || d).toLowerCase()))) }; }
+  return { list: list.map(s => ({ name: s.name, ready: s.ready })), names };
+});
+// (busy check first: a .cia still installing, or a game running, must not have its emulator's settings rewritten under it)
+const busyCheck = () => { if (launching || launcher.isRunning()) throw new Error(launcher.busyMessage()); }; // (beta.10: names what's running)
+// (beta.10) a game's title for that message: the shelf's (the last scan), else its file or folder name, never a path
+function gameTitleOf(systemId, file) { try { const s = (lastLib || []).find(x => x.id === systemId), lo = String(file).toLowerCase(), g = s && (s.games || []).find(x => String(x.file || '').toLowerCase() === lo); if (g && g.title) return String(g.title); } catch {}
+  const f = String(file || ''), b = path.basename(f); return /^(main|.+\.rpx)$/i.test(b) ? path.basename(path.dirname(path.dirname(f))) : /^(eboot\.bin|default\.xex)$/i.test(b) ? path.basename(path.dirname(f)) : path.basename(b, path.extname(b)); } // (a Wii U code\x.rpx, a Switch 2 exefs\main: the game's folder)
+handle('launch:emulator', async ({ systemId }) => { let sc = cfg.systems[systemId]; if (!sc) throw new Error('Unknown system.'); const def = CONSOLES.find(c => c.id === systemId); const emu = sc.emulator || (def && def.retro && cfg.retroarch ? cfg.retroarch : ''); busyCheck(); coversForGame(); sc = { ...sc, emulator: emuPath(emu) }; const wii = systemId === 'gc' || systemId === 'wii' || /dolphin/i.test(path.basename(sc.emulator || '')); if (wii) { launching = true; try { await wiimote.pause(); } finally { launching = false; } } /* (beta.8: a second press while the Wii remote lets go is refused, as for games) */ /* (Dolphin: the Wii remote is its) */ if (systemId === 'ps5') { const ui = ['kyty_launcher.exe', 'launcher.exe'].map(n => path.join(path.dirname(sc.emulator || ''), n)).find(paths.isFile); if (ui) sc.emulator = ui; } /* (PS5: kyty_emulator needs a game; the emulator on its own is Kyty's launcher) */ emucfg.beforeLaunch(systemId, sc.emulator, { quitCombo: cfg.ui.quitCombo === false ? null : (cfg.ui.quitComboKeys || 'l3+r3') }); taskbarShow('an emulator in its own window'); /* (beta.10: still hidden from the last game, it stayed gone over the emulator's window) */ let r; try { r = launcher.launchEmulator(sc, onExit); } catch (e) { if (wii) wiimote.resume(); throw e; } /* (1.82: a missing exe no longer leaves the remote paused) */ runKind = 'emulator'; pendingPower = null; lastLaunch = { systemId, at: Date.now(), exe: sc.emulator }; { const def = CONSOLES.find(c => c.id === systemId); if (def && def.emulatorName) launcher.setRunningName(def.emulatorName); } watchPad(); return r; });
+handle('launch:app', async ({ appId, link }) => { coversForGame(); /* (beta.14) */
+  const a = cfg.apps[appId]; if (!a) throw new Error('Unknown app.'); busyCheck();
+  const args = appId === 'stremio' && /^stremio:\/\/\/detail\/[^\s"]+$/.test(String(link || '')) ? [String(link)] : []; // a title from the museum's movie shelves opens on its page
+  if (a.fullscreen !== false) { launching = true; try { await taskbarHide(); } finally { launching = false; } } // (beta.6; an app kept in a window keeps the taskbar. launching: a second press meanwhile is refused)
+  else taskbarShow('an app in a window'); // (beta.10: still hidden from the last game, it stayed gone over the app's window)
+  let r; try { r = launcher.launchApp(a.path, onExit, args); } catch (e) { taskbarShow('the app did not start'); throw e; } runKind = 'app'; pendingPower = null;
+  // Media apps don't speak controller: drive the pointer from the pad and press the fullscreen key once the window is up.
+  const meta = APPS.find(x => x.id === appId); if (meta && meta.name) launcher.setRunningName(meta.name);
+  if (cfg.ui.homeMenu !== false) homemenu.begin({ systemId: 'media', exe: a.path, systemName: 'Media', title: meta ? meta.name : appId, hotkeys: {} });
+  watchPad({ mouse: a.padMouse === true, appPid: r.pid, fullscreenKey: a.fullscreen === false ? null : (a.fullscreenKey || 'F11'), home: true });
+  // Same loading screen as the games: it stays in front while the app's window opens (windowed at first) and goes
+  // fullscreen, and lifts as soon as the app is fullscreen (padwatch GAMEFS); the seconds are only the latest it waits
+  const cover = coverWhileStarting(a.fullscreen === false ? 4 : (+a.coverSeconds || 15));
+  return { ...r, cover };
+});
 // (beta.12) Seamless play on: the Steam game is watched (main/seamless.js: the loading cover, Home menu, playtime and the
 // return to the shelf); off: handed to Steam as before
-handle('launch:steam', ({ appid }) => {
+handle('launch:steam', ({ appid }) => { coversForGame(); /* (beta.14) */
+  // (beta.12, Linux) watched there too (main/gamewatch.js reads /proc): playtime, the shelf hidden while it runs and back
+  // after, and the View + Menu hold closes it
+  if (linux.isLinux && /^\d{1,10}$/.test(String(appid))) { const r = seamless.launchWatched({ kind: 'steam', id: 'steam-' + appid, appid: String(appid), dir: gamewatch.steamInstallDir([steamMain, cfg.steam.path], appid), title: pcTitleOf('steam-' + appid, 'Steam game'), systemName: 'Steam', start: () => launcher.launchSteam(appid) });
+    return Promise.resolve(r).then(x => { if (launcher.isRunning()) linuxpad.begin(() => closeGame()); return x; }); } /* (its playtime: launchWatched's 'started') */
   if (seamless.on() && /^\d{1,10}$/.test(String(appid))) return seamless.launchWatched({ kind: 'steam', id: 'steam-' + appid, appid: String(appid), dir: gamewatch.steamInstallDir([steamMain, cfg.steam.path], appid), title: pcTitleOf('steam-' + appid, 'Steam game'), systemName: 'Steam', start: () => launcher.launchSteam(appid) });
   return launcher.launchSteam(appid);
 });
@@ -1920,7 +2131,7 @@ const STORE_NAME = { epic: 'Epic Games', ubisoft: 'Ubisoft', ea: 'EA', xbox: 'Xb
 // (beta.4) a PC game that isn't Steam's, named by id only: Epic's go through its launcher's link; Quiver's and the ones
 // added by hand start their own program in its own folder (recomps read their files from there), with the Home menu and
 // the quit buttons like any app
-handle('launch:pc', async ({ id }) => {
+handle('launch:pc', async ({ id }) => { coversForGame(); /* (beta.14) */
   const g = pcgames.byId(id); if (!g) throw new Error("That game isn't on the shelf any more. The shelf is refreshing; try again in a moment.");
   if (g.installed === false) throw new Error(`${g.title} isn't installed. Install it first.`); // (the shelf offers that before asking)
   // (Linux) Epic's games, the PC games folder's and Windows programs are started by (T)rustyShelf itself (Wine / Proton for Windows ones)
@@ -1944,6 +2155,7 @@ handle('launch:pc', async ({ id }) => {
   if (winMode === 'borderless') windowmode.borderless(r.pid, g.dir || path.dirname(g.exe), log); // (its frame off, over the screen, while it runs)
   log('PC launch window mode:', winMode || 'the game\'s own');
   if (seamless.on()) historyTrack(g.id); // (upstream beta.12, Seamless play: its playtime too)
+  if (seamless.on()) historyTrack(g.id); // (beta.12, Seamless play: its playtime too)
   watchPad({ mouse: false, appPid: r.pid, fullscreenKey: null, home: true });
   return { ...r, cover: coverWhileStarting(10) };
 });
@@ -2152,18 +2364,22 @@ handle('epic:job', () => linuxpc.epicJob());
 const pcLookup = id => { id = String(id || ''); const m = /^steam-(\d{1,10})$/.exec(id); if (m) return { id, appid: m[1], title: '' }; const g = pcgames.byId(id); return g ? { id, title: g.title } : null; };
 const pcGameOf = id => { const g = pcLookup(id); if (!g) throw new Error("That game isn't on the shelf any more."); return g; };
 let pcCoverT = 0; // (beta.9: one shelf refresh for a run of covers, not one per cover)
-const pcCoverChanged = () => { clearTimeout(pcCoverT); pcCoverT = setTimeout(() => { if (alive()) win.webContents.send('library:changed', { pcCover: 1 }); }, 700); };
+// (beta.12) a chosen cover gets a new address each time (the same file name used to give the same bsfile:// address, so
+// a second pick showed the old picture from the cache and the shelf saw nothing new), and the shelf's rescan is a fresh
+// one: a scan already running may have read the covers before this one was saved
+const pcCoverBump = id => { const f = id && pccovers.cover(id); if (f) artBump(f); };
+const pcCoverChanged = id => { pcCoverBump(id); scanCfg = null; clearTimeout(pcCoverT); pcCoverT = setTimeout(() => { if (alive()) win.webContents.send('library:changed', { pcCover: 1 }); }, 700); };
 // (beta.9) the games that never get an automatic cover (Quiver's, and programs added by hand or from Playnite: their
 // names often match an unrelated game) and have none chosen yet: the batch cover finder's list
 handle('pccover:missing', () => pcgames.all().filter(g => (g.source === 'custom' || g.source === 'quiver') && !pccovers.cover(g.id)).map(g => ({ id: g.id, title: g.title, source: g.source })));
 handle('pccover:options', ({ id, term }) => { const g = pcGameOf(id), t = String(term || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   return pccovers.options(t ? { id: g.id, title: t, term: true } : g); }); // (beta.5: term = Search by name, a title instead of the game's own / its Steam app)
-handle('pccover:use', async ({ id, key }) => { pcGameOf(id); await pccovers.use(id, key); pcCoverChanged(); return { ok: true }; });
+handle('pccover:use', async ({ id, key }) => { pcGameOf(id); await pccovers.use(id, key); pcCoverChanged(id); return { ok: true }; });
 handle('pccover:own', async ({ id }) => {
   pcGameOf(id);
-  const r = await dialog.showOpenDialog(alive() ? win : undefined, { title: 'Choose a cover', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: ['jpg', 'jpeg', 'png', 'webp'] }] });
+  const r = await openDialog(alive() ? win : undefined, { title: 'Choose a cover', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: ['jpg', 'jpeg', 'png', 'webp'] }] });
   if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
-  await pccovers.own(id, r.filePaths[0]); pcCoverChanged(); return { ok: true };
+  await pccovers.own(id, r.filePaths[0]); pcCoverChanged(id); return { ok: true };
 });
 handle('pccover:reset', ({ id }) => { pcGameOf(id); pccovers.reset(id); pcCoverChanged(); return { ok: true }; });
 // (beta.5) Details → Rename: a console game by its console and file (it must be one the scanner could find), a PC game by
@@ -2181,7 +2397,7 @@ handle('game:rename', ({ systemId, file, id, title }) => {
   if (systemId) { try { artstudio.forget(systemId); } catch {} }
   return { ok: true, title: t };
 });
-// (upstream beta.12) Details → Your play → Status: where the player is with a game, in their own words (kept per game id beside its
+// (beta.12) Details → Your play → Status: where the player is with a game, in their own words (kept per game id beside its
 // own emulator and name, so the shelf can sort and filter by it later). '' clears it.
 handle('game:status', ({ id, status }) => {
   const key = String(id == null ? '' : id).slice(0, 2048); if (!key) throw new Error('No game.');
@@ -2211,7 +2427,7 @@ let tvScanning = false;
 handle('tv:scan', async () => { if (tvScanning) return false; tvScanning = true;
   try { const games = [];
     // the shelves as last scanned (a full re-scan of every games folder here blocked the main process on each museum visit)
-    if (lastLib) { for (const s of lastLib) if (s && s.kind === 'console' && Array.isArray(s.games)) s.games.forEach(g => games.push({ sysId: s.id, file: g.file, title: g.title })); }
+    if (lastLib) { for (const s of lastLib) if (s && s.kind === 'console' && Array.isArray(s.games)) s.games.forEach(g => { if (g && g.kind !== 'steam') games.push({ sysId: s.id, file: g.file, title: g.title }); }); } // (beta.14: not a custom game put on a console's shelf)
     else for (const { def, cfg: sc } of sysList(CONSOLES.map(c => c.id))) { let gs = []; try { gs = await scanSystemAsync(def, sc); } catch {} gs.forEach(g => games.push({ sysId: def.id, file: g.file, title: g.title })); } // (beta.10: async scan)
     const n = await commercials.scan(games, { cancelled: () => !alive(), idle: async () => { await uiQuiet(); await gameIdle(); }, tick: p => { try { if (alive() && win) win.webContents.send('tv:progress', p); } catch {} } }); if (n && alive()) win.webContents.send('tv:found', { n }); return true; }
   catch (e) { log('TV ads scan', e.message); return false; } finally { tvScanning = false; } });
@@ -2295,23 +2511,40 @@ handle('themes:remove', ({ systemId, kind }) => { if (['model', 'controller', 'm
 const logoDir = () => path.join(app.getPath('userData'), 'logo-find');
 let logofindReady = false;
 const logofind = () => { const L = require('./main/logofind'); if (!logofindReady) { logofindReady = true; L.init({ log }); } return L; };
-const logoSys = id => { if (typeof id !== 'string' || !CONSOLES.some(c => c.id === id) || !logofind().ids().includes(id)) throw new Error('Unknown system.'); return id; };
-handle('themes:findLogos', async ({ systemId }) => {
-  const id = logoSys(systemId), L = logofind(), r = await L.list(id);
+const logoSys = id => { if (typeof id !== 'string' || !CONSOLES.some(c => c.id === id)) throw new Error('Unknown system.'); return id; };
+// (beta.14) more: true asks for a Commons search's results instead of the hand-picked list (the picker shows those first, then these).
+// A console with neither (Arcade, DOS) gets an empty list: the picker then points at Search the web.
+handle('themes:findLogos', async ({ systemId, more }) => {
+  const id = logoSys(systemId), L = logofind();
+  if (!L.ids().includes(id) && !L.searchable(id)) return { ok: true, list: [], offline: false };
+  let r; if (more) { try { r = await L.search(id); } catch (e) { return { ok: false, error: String((e && e.message) || "Couldn't search Wikimedia Commons").slice(0, 200), offline: e && e.code === 'offline' }; } } else r = await L.list(id);
   // previews: each file fetched once (then cached a week) and handed over as a data: address, so the screen never sees a source's URL
   const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
   const out = await Promise.all(r.list.map(async c => { try { const f = await L.file(id, c.key, logoDir()); return { ...c, preview: `data:${mime[f.ext] || 'image/png'};base64,` + (await fs.promises.readFile(f.file)).toString('base64') }; } catch { return null; } }));
   const got = out.filter(Boolean); return { ok: true, list: got, offline: !got.length && r.list.length > 0 };
 });
 handle('themes:useLogo', async ({ systemId, key }) => {
-  const id = logoSys(systemId); if (typeof key !== 'string' || !/^cm-[a-z0-9-]{1,64}$/i.test(key)) throw new Error('Unknown logo.');
+  const id = logoSys(systemId); if (typeof key !== 'string' || !/^c[ms]-[a-z0-9-]{1,64}$/i.test(key)) throw new Error('Unknown logo.');
   let f; try { f = await logofind().file(id, key, logoDir()); } catch (e) { return { ok: false, error: String((e && e.message) || "Couldn't get that logo").slice(0, 200) }; }
   themes.setLogoKeepingOld(id, f.file); log('Logo set for', id, 'from', f.source); return { ok: true };
 });
 handle('themes:restoreLogo', ({ systemId }) => { themes.restoreLogo(logoSys(systemId)); return true; });
+// (beta.14) Customize → Logo → Search the web: an image search in the browser, then the first picture saved to Downloads becomes the logo
+handle('themes:findLogoWeb', ({ systemId }) => {
+  const def = CONSOLES.find(c => c.id === systemId); if (!def) throw new Error('Unknown system.');
+  return modelfind.startLogo(def.id, def.name, r => { if (alive()) win.webContents.send('logos:installed', r); });
+});
 // (1.76) custom themes: the list (pictures as bsfile addresses), one made from a picture, the folder opened
-handle('customThemes:list', () => customThemes.list().map(t => ({ ...t, bg: fileUrl(t.bg), sys: Object.fromEntries(Object.entries(t.sys).map(([k, v]) => [k, fileUrl(v)])) })));
+handle('customThemes:list', () => customThemes.list().map(t => ({ ...t, bg: fileUrl(t.bg), sys: Object.fromEntries(Object.entries(t.sys).map(([k, v]) => [k, fileUrl(v)])), night: t.night ? fileUrl(t.night) : null, video: t.video ? fileUrl(t.video) : null })));
 handle('customThemes:create', ({ file, name }) => customThemes.create(file, name));
+// (beta.14) Make a theme: save (new or changed), remove (to the Recycle Bin), share as a .zip on the Desktop, add a shared .zip
+handle('customThemes:save', o => customThemes.save(o));
+handle('customThemes:remove', ({ id }) => customThemes.remove(id, f => shell.trashItem(f)));
+handle('customThemes:export', ({ id }) => { let desk; try { desk = app.getPath('desktop'); } catch {} if (!desk || !fs.existsSync(desk)) desk = require('os').homedir();
+  const file = customThemes.exportZip(id, desk); try { shell.showItemInFolder(file); } catch {} return file; });
+handle('customThemes:import', ({ file }) => customThemes.importZip(file));
+// Make a theme's live preview of a picture or video just chosen (not saved yet): that one file let through bsfile
+handle('customThemes:previewUrl', ({ file }) => { const k = path.resolve(String(file || '')).toLowerCase(); if (!/\.(jpe?g|png|webp|svg|mp4|webm)$/i.test(k) || !pickedFiles.has(k) || !fs.existsSync(file)) return null; previewOk.add(k); return fileUrl(file); }); // (only a file just chosen in (T)rustyShelf's own picker)
 handle('customThemes:open', () => { customThemes.ensureExamples(); fs.mkdirSync(customThemes.root(), { recursive: true }); return shell.openPath(customThemes.root()); });
 handle('themes:open', ({ systemId }) => { fs.mkdirSync(themes.dir(systemId), { recursive: true }); return shell.openPath(themes.dir(systemId)); });
 handle('dolphin:ipl', ({ systemId }) => dolphin.findIpl(emuPath((cfg.systems[systemId || 'gc'] || {}).emulator)));
@@ -2410,6 +2643,9 @@ handle('manuals:recent', () => manualcoll.recent(30));
 handle('manuals:coverage', async () => { const out = []; for (const s of sysList(CONSOLES.map(c => c.id))) { await yieldNow(); out.push(...(await manuals.coverage([s]))); } return out; }); // (beta.9: a console at a time, as covers:coverage; beta.10: coverage is async)
 handle('manuals:find', async ({ systemIds }) => {
   systemIds = idList(systemIds);
+  // a second search while one runs is turned down before it takes the token: it used to replace it and then clear it,
+  // so Cancel could no longer stop the first
+  if (findToken) throw new Error('Already searching for manuals.');
   // (beta.10) the token is made before waiting for the background pass (a Cancel meanwhile was lost), and that pass is asked
   // to stop at its next step (manualUser, as a Wrong game / Repair press does); it carries on afterwards
   const token = findToken = { cancelled: false };
@@ -2430,10 +2666,27 @@ handle('pc:achievements', ({ appid } = {}) => {
 });
 // ---------- RetroAchievements ----------
 let lastLaunch = null;
-handle('ra:progress', ({ systemId, title, force }) => ra.progress(systemId, title, !!force));
+handle('ra:progress', ({ systemId, title, force, titleId, file }) => systemId === 'x360' ? (xeniaExe() ? xeniaach.progress(xeniaExe(), titleId) : null)
+  : systemId === 'ps3' ? (rpcs3Exe() ? rpcs3troph.progress(rpcs3Exe(), { title: String(title || ''), file: typeof file === 'string' ? file : '' }, fileUrl, path.join(app.getPath('userData'), 'trophy-packs')) : null)
+  : ra.progress(systemId, title, !!force));
 handle('ra:shelf', ({ systemId, titles }) => ra.shelfProgress(systemId, titles || []));
 handle('ra:profile', () => ra.profile());
-handle('ra:enabled', () => ({ enabled: ra.enabled(), systems: Object.keys(ra.CONSOLE_ID) }));
+// (beta.14) Xbox 360 achievements come from Xenia's own files (main/xeniaach.js): no account needed
+const xeniaach = require('./main/xeniaach');
+const xeniaExe = () => { const sc = cfg.systems && cfg.systems.x360; if (!sc || !sc.emulator) return null; try { return emucfg.resolveExe('x360', emuPath(sc.emulator)).exe; } catch { return null; } };
+// (beta.14) PS3 trophies come from RPCS3's own trophy files (main/rpcs3troph.js): no account either
+const rpcs3troph = require('./main/rpcs3troph');
+const rpcs3Exe = () => { const sc = cfg.systems && cfg.systems.ps3; return sc && sc.emulator ? emuPath(sc.emulator) : null; };
+handle('ra:enabled', async () => { const x = xeniaExe(); let x360 = false; if (x && process.platform === 'win32') try { x360 = (await xeniaach.status(x)).state === 'ok'; } catch {}
+  return { enabled: ra.enabled(), systems: Object.keys(ra.CONSOLE_ID), x360, ps3: !!rpcs3Exe() }; });
+// (beta.14) the Home menu's Achievements over a game (main/homeach.js): the same sources, the game found in the last scan
+require('./main/homeach').init({ ra, xeniaach, rpcs3troph, xeniaExe, rpcs3Exe, fileUrl, trophyCache: path.join(app.getPath('userData'), 'trophy-packs'),
+  game: (systemId, file) => { const s = (lastLib || []).find(x => x.id === systemId), lo = String(file || '').toLowerCase(); return (s && (s.games || []).find(x => String(x.file || '').toLowerCase() === lo)) || null; } });
+handle('home:achList', force => homemenu.achList(!!force));
+// the emulator's own achievement / trophy pop-up switched on (Settings → Your emulators)
+handle('emu:popups', async ({ kind, on }) => {
+  if (kind === 'rpcs3') { const r = rpcs3Exe(); if (!r) throw new Error('Choose RPCS3 for PS3 first.'); return rpcs3troph.setPopups(r, on !== false); }
+  const x = xeniaExe(); if (!x) throw new Error('Choose Xenia for Xbox 360 first.'); return xeniaach.setPopups(x, on !== false); });
 handle('models:find', ({ systemId, name, site }) => modelfind.start(systemId, name, site, r => { if (alive()) win.webContents.send('models:installed', r); }));
 handle('history:get', () => loadHistory());
 handle('history:touch', ({ id }) => { const open = histOpen; historyStart(String(id)); histOpen = open; return true; }); // Steam / app launches: count the launch, no duration
@@ -2447,12 +2700,32 @@ function psRun(script) {
   });
 }
 const loginItem = () => ({ path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: WINDOWED ? ['--windowed'] : [] });
+// (beta.12) Linux: start at login through the desktop's autostart folder (~/.config/autostart, the XDG way KDE's Desktop
+// Mode and GNOME read), pointing at the AppImage. Game Mode on a Steam Deck starts Steam, not this: there (T)rustyShelf is
+// started from the Library (Add to Steam)
+const LINUX_AUTOSTART = () => path.join(process.env.XDG_CONFIG_HOME || path.join(require('os').homedir(), '.config'), 'autostart', 'trustyshelf.desktop');
+// (a .desktop Exec value: inside the quotes ", `, $ and \ take a backslash, then backslashes are doubled again and % doubled)
+const desktopQuote = s => '"' + String(s).replace(/(["`$\\])/g, '\\$1').replace(/\\/g, '\\\\').replace(/%/g, '%%') + '"';
+const linuxAutostartText = exe => ['[Desktop Entry]', 'Type=Application', 'Name=(T)rustyShelf', 'Comment=Your games on a shelf', 'Exec=' + desktopQuote(exe), 'Terminal=false', 'X-GNOME-Autostart-enabled=true', ''].join('\n');
+// (beta.12) at start: the fixed link follows this AppImage, and a Start at login entry from an older version (its own
+// file name) is pointed at the link
+if (process.platform === 'linux') app.whenReady().then(() => { try { const exe = linux.stableAppImage(); const f = LINUX_AUTOSTART(); if (exe && fs.existsSync(f)) { const want = linuxAutostartText(exe); if (fs.readFileSync(f, 'utf8') !== want) { fs.writeFileSync(f + '.tmp', want); fs.renameSync(f + '.tmp', f); log('Start at login: pointed at', exe === process.env.APPIMAGE ? 'this AppImage' : 'TrustyShelf.AppImage'); } } } catch (e) { log('Start at login: not refreshed:', e.message); } });
 handle('autostart:get', () => {
+  if (process.platform === 'linux') return { enabled: fs.existsSync(LINUX_AUTOSTART()), how: 'desktop' };
   if (process.platform !== 'win32') return { enabled: false, how: 'unsupported' };
   if (app.isPackaged) return { enabled: !!app.getLoginItemSettings(loginItem()).openAtLogin, how: 'exe' };
   return { enabled: fs.existsSync(STARTUP_LNK()), how: 'shortcut' };
 });
 handle('autostart:set', async ({ enabled }) => {
+  if (process.platform === 'linux') {
+    const f = LINUX_AUTOSTART();
+    if (!enabled) { try { fs.unlinkSync(f); } catch {} return { enabled: false, how: 'desktop' }; }
+    const exe = linux.stableAppImage() || process.env.APPIMAGE; if (!exe) throw new Error('Start at login needs the AppImage version of (T)rustyShelf.');
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const text = linuxAutostartText(exe);
+    fs.writeFileSync(f + '.tmp', text); fs.renameSync(f + '.tmp', f);
+    return { enabled: true, how: 'desktop' };
+  }
   if (process.platform !== 'win32') throw new Error('Only on Windows.');
   // the exe: Windows' own start-up entry; a shortcut left by the folder version is removed so only one (T)rustyShelf starts
   if (app.isPackaged) { try { fs.unlinkSync(STARTUP_LNK()); } catch {} app.setLoginItemSettings({ openAtLogin: !!enabled, ...loginItem() }); return { enabled: !!enabled, how: 'exe' }; }
@@ -2470,13 +2743,121 @@ const songs = require('./main/songs');
 handle('songs:list', () => songs.list());
 handle('songs:read', ({ file }) => new Uint8Array(songs.read(file)));
 handle('songs:open', () => { fs.mkdirSync(songs.folder(), { recursive: true }); return shell.openPath(songs.folder()); });
-// ((T)rustyShelf) your own menu music (main/music.js): the files as addresses the page plays from, and the folder to open
-const ownMusic = require('./main/music');
-handle('music:list', () => ownMusic.list().map(t => ({ name: t.name, url: fileUrl(t.file) })));
-handle('music:open', () => { fs.mkdirSync(ownMusic.folder(), { recursive: true }); return shell.openPath(ownMusic.folder()); });
+// (beta.14) Settings > Sound: sound packs, Kenney's free packs, real instruments and Your music (main/soundpacks.js)
+const soundpacks = require('./main/soundpacks');
+soundpacks.init(log);
+const sndSend = (ch, d) => { if (alive()) try { win.webContents.send(ch, d); } catch {} };
+handle('sounds:packs', () => soundpacks.list());
+handle('sounds:read', ({ id, file }) => new Uint8Array(soundpacks.read(String(id || ''), String(file || ''))));
+handle('sounds:import', async ({ paths: P }) => { const p = await soundpacks.importFrom(Array.isArray(P) ? P.map(String).slice(0, 400) : []); sndSend('sounds:changed', { id: p.id }); return p; });
+// pick what to add: kind 'zip' | 'folder' | 'files'; then imports it (cancelled: null)
+handle('sounds:pick', async ({ kind }) => {
+  const o = kind === 'folder' ? { title: 'Choose a folder of sounds', properties: ['openDirectory'] } : kind === 'zip' ? { title: 'Choose a ZIP of sounds', properties: ['openFile'], filters: [{ name: 'ZIP', extensions: ['zip'] }] }
+    : { title: 'Choose sound files', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Sounds', extensions: ['wav', 'ogg', 'mp3', 'flac'] }, { name: 'All files', extensions: ['*'] }] };
+  const r = await openDialog(alive() ? win : undefined, o); if (!r || r.canceled || !r.filePaths || !r.filePaths.length) return null;
+  const p = await soundpacks.importFrom(r.filePaths); sndSend('sounds:changed', { id: p.id }); return p; });
+handle('sounds:update', ({ id, patch }) => { const p = soundpacks.update(String(id || ''), patch || {}); sndSend('sounds:changed', { id: p.id }); return p; });
+handle('sounds:remove', ({ id }) => { const ok = soundpacks.remove(String(id || '')); sndSend('sounds:changed', { id, removed: true }); return ok; });
+handle('sounds:export', async ({ id }) => {
+  const p = soundpacks.list().find(x => x.id === id); if (!p) throw new Error('That pack is gone.');
+  const r = await dialog.showSaveDialog(alive() ? win : undefined, { title: 'Share a sound pack', defaultPath: path.join(app.getPath('documents'), p.name.replace(/[<>:"/\\|?*]/g, '_') + '.zip'), filters: [{ name: 'ZIP', extensions: ['zip'] }] });
+  if (!r || r.canceled || !r.filePath) return null; soundpacks.exportZip(id, r.filePath); shell.showItemInFolder(r.filePath); return r.filePath; });
+handle('sounds:openFolder', ({ id }) => { const d = id && /^[a-z0-9-]{1,48}$/.test(id) ? path.join(soundpacks.packsDir(), id) : soundpacks.packsDir(); fs.mkdirSync(d, { recursive: true }); return shell.openPath(d); });
+handle('sounds:kenney', ({ id }) => soundpacks.kenneyStart(String(id || ''), (err, p) => sndSend('sounds:kenney', err ? { id, error: err.message === 'timeout' ? 'No download arrived. Press Download to try again.' : err.message } : { id, done: true, pack: p })));
+handle('sounds:kenneyStop', () => { soundpacks.kenneyStop(); return true; });
+handle('sounds:inst', () => soundpacks.instStatus());
+handle('sounds:instGet', () => soundpacks.instDownload(p => sndSend('sounds:instProgress', p)));
+handle('sounds:instRemove', () => soundpacks.instRemove());
+handle('sounds:instRead', ({ inst, midi }) => new Uint8Array(soundpacks.instRead(String(inst || ''), midi)));
+handle('music:list', () => soundpacks.musicList());
+handle('music:read', ({ file }) => new Uint8Array(soundpacks.musicRead(file)));
+handle('music:open', () => { fs.mkdirSync(soundpacks.musicDir(), { recursive: true }); return shell.openPath(soundpacks.musicDir()); });
+// Add songs…: kind 'music' (Your music) or 'midi' (the Songs folder the Instrument plays); copies the picked files in
+handle('music:add', async ({ kind }) => {
+  const midi = kind === 'midi', r = await openDialog(alive() ? win : undefined, { title: midi ? 'Choose MIDI files' : 'Choose songs', properties: ['openFile', 'multiSelections'], filters: [midi ? { name: 'MIDI', extensions: ['mid', 'midi'] } : { name: 'Music', extensions: ['mp3', 'ogg', 'flac', 'wav', 'mid', 'midi'] }] });
+  if (!r || r.canceled || !r.filePaths || !r.filePaths.length) return 0;
+  return soundpacks.copyInto(midi ? songs.folder() : soundpacks.musicDir(), r.filePaths, midi ? /\.midi?$/i : /\.(mp3|ogg|flac|wav|midi?)$/i); });
+handle('songs:downloads', ({ take }) => { const L = soundpacks.midiInDownloads(songs.folder()); return take ? soundpacks.copyInto(songs.folder(), L, /\.midi?$/i) : L.length; });
+handle('songs:findOnline', () => shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent('free public domain MIDI files piano')).then(() => true));
 // links from the page (e.g. a cover's source page) open in the default browser: https only
+// (beta.14) a QR code for an https address Settings shows (IGDB's page: Twitch's developer console), drawn as the phone companion's
+handle('app:qr', ({ text } = {}) => { let x; try { x = new URL(String(text || '')); } catch { throw new Error('Bad link.'); } if (x.protocol !== 'https:' || x.toString().length > 200) throw new Error('Only short https links.'); return companion.qrSvg(x.toString()); });
 handle('app:openExternal', ({ url: u }) => { let x; try { x = new URL(String(u)); } catch { throw new Error('Bad link.'); } if (x.protocol !== 'https:') throw new Error('Only https links open.'); return shell.openExternal(x.toString()); });
 // put back the emulator settings files (T)rustyShelf changed (each was backed up once as <file>.trustyshelf-bak)
+// ---------- (beta.14) More screenshots for Details (main/moreshots.js) ----------
+// A console game with fewer than 6 screenshots (LaunchBox's) gets more: ScreenScraper's (only with the account), libretro's
+// snap and title screen, IGDB's (only with a Twitch Client ID + Secret in the settings' keys). They're saved under
+// userData\more-shots and never downloaded again. Details asks for its game when it opens (shots:more); after a scan, a
+// background pass looks for the rest, one game at a time, only while no game runs and nothing is being pressed. The scan
+// adds what's saved to each game's info (moreShotsInfo), so showing them fetches nothing.
+var moreShotsMod = null; // (var: the scan can call moreShotsInfo before this line has run)
+function moreShotsInit() {
+  if (moreShotsMod) return moreShotsMod; const M = require('./main/moreshots'), ss = require('./main/screenscraper'), dl = (u, dest) => covers.downloadEx(u, dest);
+  const match = (list, game) => covers.matchName(list.map(x => ({ ...x, n: covers.norm(x.name) })), game.title);
+  M.init({ dataDir: app.getPath('userData'), log, fileUrl,
+    sources: [M.ssSource(ss, { match, discId: covers.discId }),
+      M.lrSource({ systems: covers.LIBRETRO || {}, index: id => covers.libretroIndex(id), match: (names, g, region) => covers.libretroMatch(names, g, region), region: () => cfg.ui.artRegion, download: dl }),
+      M.igdbSource({ client: igdbInit().client, onFound: (s, g, r) => igdbInit().put(s, g, r.hit), download: dl })],
+    // a 9x8 copy of the picture, for telling the same screenshot from two sources apart (WebP can't be read here: compared by its bytes only)
+    decode: async buf => { const im = nativeImage.createFromBuffer(buf); return im.isEmpty() ? null : im.resize({ width: 9, height: 8, quality: 'good' }).toBitmap(); },
+    fetchBuf: u => /^https:\/\/images\.launchbox-app\.com\//.test(String(u)) ? fetchImage(u) : null });
+  return (moreShotsMod = M);
+}
+function moreShotsInfo(sysId, g, info) { try { info = igdbInit().merge(sysId, g, info); } catch {} try { return moreShotsInit().merge(sysId, g, info); } catch { return info; } }
+// (beta.14) with box art fetching off (the default for a new install), IGDB's keys still start the background look: IGDB's
+// screenshots only (moreshots' only: ['igdb']), then IGDB's game info; the same waits (no game running, the shelf quiet)
+function moreShotsBg(lib) {
+  const auto = cfg.ui.autoCovers !== false, shotsOn = cfg.ui.moreShots !== false; let ig = false; try { ig = igdbInit().client.ready(); } catch {}
+  if (!(auto && shotsOn) && !ig) return; const M = moreShotsInit(), items = [];
+  for (const sh of lib || []) if (sh && sh.kind === 'console') for (const g of sh.games || []) if (g && g.kind === 'rom' && g.file) items.push({ sysId: sh.id, game: g, base: (g.info && g.info.shots) || [] });
+  if (!items.length) return;
+  const wait = async () => { await gameIdle(); for (let i = 0; i < 120 && alive() && (coversBusy || artstudio.busy()); i++) await new Promise(r => setTimeout(r, 5000)); await uiQuiet(); await gameIdle(); }; // (the box art run and a restyle go first: they share ScreenScraper's limit)
+  const shots = shotsOn ? M.background(items, { stop: () => !alive(), wait, ...(auto ? {} : { only: ['igdb'] }) }) : Promise.resolve();
+  shots.then(() => { if (ig) return igdbInfoBg(lib, wait); }).catch(e => log('IGDB info:', e && e.message));
+}
+// ---------- (beta.14) IGDB game info (main/igdb.js) ----------
+// With a Twitch Client ID + Secret, a console game whose LaunchBox info has gaps (no description, genres, developer or
+// release date) gets them filled from IGDB: never replacing what LaunchBox has. One IGDB question per game gives both its
+// screenshots (above) and its info; the answer is kept in userData\igdb-info and asked again after 30 days. Details asks
+// for its game when it opens (info:more); after the screenshots' background pass, the rest are looked up one at a time.
+var igdbMod = null; // (var: the scan can call moreShotsInfo before this line has run)
+function igdbInit() {
+  if (igdbMod) return igdbMod; const I = require('./main/igdb');
+  I.init({ dataDir: app.getPath('userData'), log });
+  const client = I.client({ keys: () => { const k = (cfg && cfg.keys) || {}; return { id: k.igdbId, secret: k.igdbSecret }; }, fetch: (u, o) => net.fetch(u, o), match: (list, g) => covers.sgMatch(list, g) });
+  return (igdbMod = Object.assign({}, I, { client }));
+}
+let igdbBgRun = null, igdbBgNext = null;
+function igdbInfoBg(lib, wait) {
+  igdbBgNext = lib; if (igdbBgRun) return igdbBgRun;
+  return (igdbBgRun = (async () => {
+    try {
+      while (igdbBgNext) { const L = igdbBgNext; igdbBgNext = null; const I = igdbInit(); if (!I.client.ready()) continue; let n = 0;
+        for (const sh of L || []) { if (igdbBgNext || !alive()) break; if (!sh || sh.kind !== 'console') continue;
+          for (const g of sh.games || []) {
+            if (igdbBgNext || !alive() || !I.client.ready() || I.client.refused()) break; // (keys turned down: the pass stops, nothing asked per game)
+            if (!g || g.kind !== 'rom' || !g.file || !I.gaps(g.info) || !I.due(sh.id, g)) continue;
+            if (wait) await wait(); if (igdbBgNext || !alive()) break;
+            await I.lookupInfo(I.client, sh.id, g); n++;
+            await new Promise(r => setTimeout(r, 1500));
+          }
+        }
+        if (n) log('IGDB info: looked for', n, 'games');
+      }
+    } finally { igdbBgRun = null; }
+  })());
+}
+handle('info:more', async ({ systemId, file, title } = {}) => {
+  const I = igdbInit(); if (!I.client.ready()) return null;
+  const f = gameFile(systemId, file).file, lf = f.toLowerCase();
+  const sh = (lastLib || []).find(s => s && s.id === systemId), g = (sh && (sh.games || []).find(x => x && typeof x.file === 'string' && x.file.toLowerCase() === lf)) || { file: f, title: String(title || '') };
+  return I.lookupInfo(I.client, systemId, g);
+});
+handle('shots:more', async ({ systemId, file, title, shots } = {}) => {
+  const f = gameFile(systemId, file).file, lf = f.toLowerCase(); const M = moreShotsInit();
+  const sh = (lastLib || []).find(s => s && s.id === systemId), g = (sh && (sh.games || []).find(x => x && typeof x.file === 'string' && x.file.toLowerCase() === lf)) || { file: f, title: String(title || '') };
+  return M.topUp(systemId, g, (Array.isArray(shots) ? shots : []).filter(u => typeof u === 'string' && /^(https|bsfile):/.test(u)).slice(0, 8));
+});
 // ---------- (beta.7) Video previews (main/previews.js) ----------
 // what a game's preview is: a video file you have, Steam's trailer (joined into a small clip, kept), or YouTube's
 // trailer (the LaunchBox link). Files found are let through bsfile one by one (previewOk), never whole folders.
@@ -2485,6 +2866,8 @@ const previewOpts = sc => ({ dirs: (cfg.ui.previewDirs || []).map(d => paths.exp
 handle('preview:find', async ({ systemId, file, title, id, youtube }) => {
   if ((cfg.ui.previews || 'off') === 'off') return null;
   let r = null;
+  // (beta.14) a trailer chosen in Details (Change trailer, No trailer too) comes before a video file of your own
+  if (systemId && file && trailerChoice(systemId, file) && CONSOLES.some(c => c.id === systemId)) return trailerFind({ systemId, file, title, youtube });
   if (systemId && file) {
     const def = CONSOLES.find(c => c.id === systemId); const { sc } = gameFile(systemId, file);
     const f = def ? previews.findFile(def, sc, { file, title }, previewOpts(sc)) : null;
@@ -2492,6 +2875,9 @@ handle('preview:find', async ({ systemId, file, title, id, youtube }) => {
   }
   const m = /^steam-(\d+)$/.exec(String(id || ''));
   if (m) { const f = await previews.steamClip(m[1]); if (f) return { type: 'file', url: fileUrl(f), steam: true }; }
+  // (beta.14) a console game: main/trailers.js picks its trailer (ScreenScraper's gameplay clip, IGDB's trailer, the LaunchBox
+  // link, a YouTube search; your Change trailer choice first)
+  if (systemId && file && CONSOLES.some(c => c.id === systemId)) return trailerFind({ systemId, file, title, youtube });
   let yid = youtube ? previews.youtubeId(youtube) : null;
   // (beta.11) a console game whose LaunchBox trailer is gone (private, removed) or that has none: YouTube is searched for
   // its trailer (ytclips.search, remembered per game) and that one is clipped. Asked once; the renderer is told either way
@@ -2526,21 +2912,72 @@ handle('preview:warm', list => {
 });
 async function previewWarm({ systemId, file, title, id, youtube }) {
   if (systemId && file) { const def = CONSOLES.find(c => c.id === systemId), { sc } = gameFile(systemId, file);
-    if (!def || previews.findFile(def, sc, { file, title }, previewOpts(sc))) return; }
+    if (!def || (!trailerChoice(systemId, file) && previews.findFile(def, sc, { file, title }, previewOpts(sc)))) return; }
   const m = /^steam-(\d+)$/.exec(String(id || '')); if (m) { await previews.steamClip(m[1]); return; }
   const def0 = systemId ? CONSOLES.find(c => c.id === systemId) : null;
+  // (beta.14: main/trailers.js, low: ScreenScraper looked up only, its video downloaded for the game on screen. Console trailers off: nothing made ahead)
+  if (def0 && file) { if (cfg.ui.previewClips !== false) await trailersInit().run(trailerGame({ systemId, file, title, youtube }), { low: true }); return; }
   if (!def0 || cfg.ui.previewClips === false || !ytclips.supported() || !ytclips.helperState().have) return;
   let yid = youtube ? previews.youtubeId(youtube) : null;
   if (yid && !ytclips.gone(yid)) { if (ytclips.cached(yid)) return; if (await ytclips.clip(yid, { low: true }) || !ytclips.gone(yid)) return; }
   if (title) await ytclips.clipFromSearch(title, systemId, def0.name, { low: true });
 }
+// ---------- (beta.14) Better trailers (main/trailers.js) ----------
+// A console game's trailer: ScreenScraper's gameplay clip (with the account), IGDB's trailer (with a Twitch Client ID +
+// Secret), the LaunchBox link and a YouTube search (both only when the video's title names the game); Details' Change
+// trailer choice (cfg.games[<console>:<file>].trailer) first. Known at once: played; otherwise looked for in the background
+// and the renderer told (preview:clip), as the console trailer clips always were.
+var trailersMod = null; // (var: a preview can be asked for before this line has run)
+function trailersInit() {
+  if (trailersMod) return trailersMod; const T = require('./main/trailers'), I = require('./main/igdb');
+  const igMatch = (list, g) => covers.sgMatch(list, g);
+  T.init({ dataDir: app.getPath('userData'), log, ss: require('./main/screenscraper'), yt: ytclips, trim: () => previews.trim(), plat: I.PLAT || {}, igMatch,
+    igdb: I.client({ keys: () => { const k = (cfg && cfg.keys) || {}; return { id: k.igdbId, secret: k.igdbSecret }; }, fetch: (u, o) => net.fetch(u, o), match: igMatch }),
+    match: (list, game) => covers.matchName(list.map(x => ({ ...x, n: covers.norm(x.name) })), game.title), discId: covers.discId });
+  return (trailersMod = T);
+}
+function trailerChoice(systemId, file) { const e = (cfg.games || {})[systemId + ':' + file]; return e && typeof e.trailer === 'string' ? e.trailer : ''; }
+// ssClips: ScreenScraper's clips are downloaded only with Console trailers on (cfg.ui.previewClips), like YouTube's
+function trailerGame({ systemId, file, title, youtube }) {
+  const def = CONSOLES.find(c => c.id === systemId);
+  return { sysId: systemId, file: String(file), title: String(title || ''), sysName: def ? def.name : '', lb: youtube ? previews.youtubeId(youtube) : null,
+    clips: cfg.ui.previewClips !== false && ytclips.supported() && ytclips.helperState().have, ssClips: cfg.ui.previewClips !== false, choice: trailerChoice(systemId, file) };
+}
+async function trailerFind(o) {
+  gameFile(o.systemId, o.file); const T = trailersInit(), g = trailerGame(o);
+  const tell = (pid, c, dead) => { if (alive()) win.webContents.send('preview:clip', c ? { id: pid, url: fileUrl(c) } : { id: pid, none: true, gone: !!dead }); };
+  const r = await T.find(g, { quick: true });
+  if (r && r.file) return { type: 'file', url: fileUrl(r.file), src: r.src, ...(r.id ? { yt: r.id } : {}) };
+  if (!r || r.none) return null;
+  if (r.yt) return cfg.ui.previewYoutube !== false ? { type: 'youtube', id: r.yt } : null;
+  // looked for in the background: a YouTube video known to be the one plays in YouTube's player meanwhile (as before)
+  const pid = r.make || 's' + crypto.createHash('sha1').update(g.sysId + '|' + g.file).digest('hex').slice(0, 11);
+  if (r.make) ytclips.clip(r.make).catch(() => {}); // (asked for now, at normal priority: a clip made ahead for it moves up the queue)
+  T.run(g).then(x => tell(pid, x && x.file, !(x && x.file) && !!r.make && ytclips.gone(r.make)), () => tell(pid, null));
+  return r.make && cfg.ui.previewYoutube !== false ? { type: 'youtube', id: r.make, pending: true } : { type: 'pending', id: pid };
+}
+// Details → Change trailer (Windows / Linux): what there is to pick from, and the choice saved ('' = automatic)
+handle('trailer:choices', async ({ systemId, file, title, youtube } = {}) => {
+  gameFile(systemId, file); if (!CONSOLES.some(c => c.id === systemId)) throw new Error('Unknown console.');
+  return trailersInit().choices(trailerGame({ systemId, file, title, youtube }));
+});
+handle('trailer:set', ({ systemId, file, choice } = {}) => {
+  gameFile(systemId, file); if (!CONSOLES.some(c => c.id === systemId)) throw new Error('Unknown console.');
+  const v = trailersInit().parseChoice(choice, previews.youtubeId); if (v == null) throw new Error('That isn\'t a YouTube link.');
+  const key = systemId + ':' + file, games = { ...(cfg.games || {}) }, cur = { ...(games[key] || {}) };
+  if (v) cur.trailer = v; else delete cur.trailer;
+  if (Object.keys(cur).length) games[key] = cur; else delete games[key];
+  applyCfg({ ...cfg, games }); log('Trailer chosen:', systemId, v ? v.split(':')[0] : 'automatic');
+  return { ok: true, choice: v };
+});
 // (beta.8) console trailers: the helper, how many clips are kept, clearing them
 handle('ytclip:status', () => ytclips.status());
 handle('ytclip:helper', async () => { const ok = await ytclips.getHelper(p => { if (alive()) win.webContents.send('ytclip:progress', { pct: p }); }); if (alive()) win.webContents.send('ytclip:progress', { done: true, ok }); return ok; });
 handle('ytclip:clear', () => { ytclips.clear(); return true; });
 // (beta.8) Steam Deck: where (T)rustyShelf runs (the shelf's Desktop Mode card, Settings), and Add (T)rustyShelf to Steam
-handle('deck:info', () => ({ ...steamdeck.info(), inSteam: linux.isLinux && process.env.APPIMAGE ? steamdeck.inSteam(process.env.APPIMAGE) : false }));
-handle('deck:addToSteam', ({ closeSteam } = {}) => steamdeck.addToSteam({ exe: process.env.APPIMAGE || '', iconSrc: path.join(__dirname, 'renderer', 'app-icon.png'), dataDir: app.getPath('userData'), closeSteam: !!closeSteam }));
+handle('deck:info', () => ({ ...steamdeck.info(), inSteam: linux.isLinux && process.env.APPIMAGE ? steamdeck.inSteam(linux.stableAppImage() || process.env.APPIMAGE) : false }));
+// (beta.12) the shortcut points at the fixed TrustyShelf.AppImage link, so it keeps working after an update
+handle('deck:addToSteam', ({ closeSteam } = {}) => steamdeck.addToSteam({ exe: linux.stableAppImage() || process.env.APPIMAGE || '', iconSrc: path.join(__dirname, 'renderer', 'app-icon.png'), dataDir: app.getPath('userData'), closeSteam: !!closeSteam }));
 // (upstream beta.12) Details' box: the sound of the clip that's playing, by the clip's own address: { clip: false } for anything but
 // the app's own YouTube clips (their sound is in the video), else { clip: true, url } (url null: it couldn't be had).
 // Kept the first time, so it plays at once after that
@@ -2571,10 +3008,11 @@ handle('preview:clearSteam', () => { previews.clearSteam(); return true; });
 // ---------- (beta.7) Set up for me (main/emusetup.js): Windows for now (the emulators' Linux settings live elsewhere) ----------
 let gpuPreset = null;
 async function setupOpts() {
-  const g = cfg.emuSetup && cfg.emuSetup.graphics;
-  if (g && g !== 'auto') return { graphics: g };
+  const e = cfg.emuSetup || {}, g = e.graphics;
+  const pic = { shape: e.shape || 'auto', sharp: !!e.sharp, crt: !!e.crt }; // (beta.14) the Picture group's choices
+  if (g && g !== 'auto') return { graphics: g, ...pic };
   if (!gpuPreset) { let info = null; try { info = await app.getGPUInfo('basic'); } catch {} gpuPreset = emusetup.presetFor(info); }
-  return { graphics: gpuPreset };
+  return { graphics: gpuPreset, ...pic };
 }
 const setupOn = () => process.platform === 'win32';
 function setupExe(systemId) { const sc = cfg.systems[systemId], def = CONSOLES.find(c => c.id === systemId); const emu = (sc && sc.emulator) || (def && def.retro && cfg.retroarch ? cfg.retroarch : ''); if (!emu) throw new Error('Choose this console\'s emulator first.'); return emuPath(emu); }
@@ -2656,6 +3094,7 @@ handle('manuals:cancel', () => { if (findToken) findToken.cancelled = true; retu
 handle('manuals:download', async ({ choices }) => {
   // every target must be a game the scanner could have found (inside that system's games folders)
   choices = (Array.isArray(choices) ? choices : []).filter(c => { try { return c && typeof c.id === 'string' && !!gameFile(c.systemId, c.file); } catch { return false; } });
+  if (findToken) throw new Error('Already downloading manuals.'); // (the background pass doesn't take the token: it's waited for below)
   const token = findToken = { cancelled: false }; // (beta.10: as manuals:find, a Cancel while the background pass stops isn't lost)
   try {
   await manualBgWait();
@@ -2755,7 +3194,7 @@ handle('art:choose', async ({ id }) => {
   const m = /^([a-z0-9]+):(.+)$/i.exec(String(id || '')), def = m && CONSOLES.find(c => c.id === m[1]), sc = def && cfg.systems[def.id];
   if (!def || !sc) throw new Error('Box art can only be changed for console games.');
   const file = gameFile(def.id, m[2]).file; // a game the scanner could have found: the art can't be written (or old art moved) anywhere else
-  const r = await dialog.showOpenDialog(alive() ? win : undefined, { title: 'Choose box art', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp'] }] });
+  const r = await openDialog(alive() ? win : undefined, { title: 'Choose box art', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp'] }] });
   if (r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
   const src = r.filePaths[0], ext = path.extname(src).slice(1).toLowerCase();
   if (!['jpg', 'jpeg', 'png', 'webp'].includes(ext)) throw new Error('Pick a JPG, PNG or WebP image.');
@@ -2769,7 +3208,7 @@ handle('art:choose', async ({ id }) => {
     const tmp = path.join(dir, `${base}.incoming-pick.${ext}`); if (same) { await covers.placeArt(dir, base, '', dest, '.' + ext, 'own'); /* the file already in place: kept; a front of another type (.png beside .jpg) moves aside so this one shows */ } else {
       try { await fs.promises.copyFile(src, tmp); } catch (e) { await fs.promises.unlink(tmp).catch(() => {}); throw e; }
       try { await covers.placeArt(dir, base, '', tmp, '.' + ext, 'own'); } catch (e) { await fs.promises.unlink(tmp).catch(() => {}); throw e; } }
-    artVer.set(path.resolve(dest).toLowerCase(), Date.now());
+    artBump(dest);
     setArtLock(def.id, file, 'front', { look: 'exact', key: 'chosen', at: Date.now() }); // your pick: background auto-fetch leaves it alone (a shelf style change replaces it unless the game is locked); the time keeps a restyle already running from undoing it
   });
   artstudio.forget(def.id); // the Studio's list for this console shows the new cover
@@ -2791,12 +3230,12 @@ function initArtStudio() {
   artstudio.init({ dataDir: app.getPath('userData'), log, getCfg: () => cfg, setArt: saveArt, consoles: () => sysList(CONSOLES.map(c => c.id)).map(x => ({ def: x.def, sc: x.cfg })), scan: (def, sc, fresh) => scanSystemAsync(def, sc, fresh),
     count: id => { const sh = lastLib && lastLib.find(x => x.id === id && x.kind === 'console'); return sh ? sh.games.length : null; },
     gameFile, fileUrl, send: (ch, d) => { if (alive()) win.webContents.send(ch, d); },
-    placed: dest => { artVer.set(path.resolve(dest).toLowerCase(), Date.now()); },
+    placed: dest => { artBump(dest); },
     // one shelf refresh for a burst of changes (a Use, then another a second later)
     changed: info => { clearTimeout(artChangedT); artChangedT = setTimeout(() => { if (alive()) win.webContents.send('library:changed', { artStudio: 1, ...info }); }, 300); },
     idle: gameIdle, coversBusy: () => { if (coversBusy && autoState && autoState.paused) autoPause(false); return coversBusy; }, // (beta.10: the Studio waiting on a paused background run carries it on)
     // "Use my own picture…": main opens the picker; the screen never sends a path
-    pickImage: async ({ title }) => { const r = await dialog.showOpenDialog(alive() ? win : undefined, { title, properties: ['openFile'], filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] }); return r.canceled || !r.filePaths || !r.filePaths[0] ? null : r.filePaths[0]; } });
+    pickImage: async ({ title }) => { const r = await openDialog(alive() ? win : undefined, { title, properties: ['openFile'], filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] }); return r.canceled || !r.filePaths || !r.filePaths[0] ? null : r.filePaths[0]; } });
 }
 handle('art:studio', () => artstudio.studio());
 handle('art:games', async a => { const t0 = Date.now(), r = await artstudio.games(a), ms = Date.now() - t0; if (ms > 3000) log('Art games list slow:', a && a.systemId, ms, 'ms'); return r; }); // (beta.3: a report of the page stuck on "Loading…")
@@ -2827,7 +3266,7 @@ function initManualStudio() {
     renderPdf: p => renderPdfPages(p, 1600), renderFirst: async p => { const d = (await renderPdfCover(p))[0]; const m = /^data:image\/jpeg;base64,(.+)$/.exec(String(d || '')); return m ? Buffer.from(m[1], 'base64') : null; },
     crop: makeCropper(),
     // "My PDF…": main opens the picker; the screen never sends a path
-    pickPdf: async ({ title }) => { const r = await dialog.showOpenDialog(alive() ? win : undefined, { title, properties: ['openFile'], filters: [{ name: 'PDF manuals', extensions: ['pdf'] }] }); return r.canceled || !r.filePaths || !r.filePaths[0] ? null : r.filePaths[0]; } });
+    pickPdf: async ({ title }) => { const r = await openDialog(alive() ? win : undefined, { title, properties: ['openFile'], filters: [{ name: 'PDF manuals', extensions: ['pdf'] }] }); return r.canceled || !r.filePaths || !r.filePaths[0] ? null : r.filePaths[0]; } });
 }
 handle('manual:studio', () => manualstudio.studio());
 handle('manual:games', a => manualstudio.games(a));
@@ -2885,6 +3324,8 @@ function persistCfg(next) { config.save(sealed(next)); return next; }
 // What changed in a save that main has to act on: the display, Steam's tools, the accounts (re-checked on their own)
 function cfgChanged(prev, next) {
   if (!prev || !next) return;
+  // (beta.12) RomM's address or its settings changed: used from now on, its library read again on the next build
+  if (JSON.stringify(prev.romm || {}) !== JSON.stringify(next.romm || {})) { rommApply(); rommLib = null; rommSyncedOnce = false; }
   const pu = prev.ui || {}, nu = next.ui || {};
   if (nu.display && nu.display !== pu.display) setTimeout(() => { try { moveToDisplay(nu.display); } catch (e) { log('display move', e.message); } }, 0);
   if ((prev.steam && prev.steam.hideTools !== false) !== (next.steam && next.steam.hideTools !== false) && alive()) win.webContents.send('library:changed', { steam: 1 });
@@ -2892,6 +3333,7 @@ function cfgChanged(prev, next) {
   if (String(ra0.user || '') !== String(ra1.user || '') || String(ra0.key || '') !== String(ra1.key || '')) retestSoon('ra');
   if (String((prev.keys || {}).fanart || '') !== String((next.keys || {}).fanart || '')) retestSoon('fanart');
   if (String((prev.keys || {}).steamgriddb || '') !== String((next.keys || {}).steamgriddb || '')) { retestSoon('steamgriddb'); artstudio.forget(); } // the Art Studio's lists gain (or lose) its posters
+  if (['igdbId', 'igdbSecret'].some(k => String((prev.keys || {})[k] || '') !== String((next.keys || {})[k] || ''))) retestSoon('igdb'); // (beta.14) IGDB's keys changed: checked again
   if (['ssUser', 'ssPass', 'ssDevId', 'ssDevPass'].some(k => String((prev.keys || {})[k] || '') !== String((next.keys || {})[k] || ''))) { require('./main/screenscraper').credsChanged(); retestSoon('screenscraper'); artstudio.forget(); } // ScreenScraper (1.71): the same, for its sign-in
 }
 
@@ -2957,13 +3399,13 @@ function freeName(dir, name, ext) { for (let i = 1; i < 100; i++) { const f = pa
 
 // ---------- settings backup / restore ----------
 const BACKUP_V = 1;
-handle('settings:backup', async () => {
+handle('settings:backup', async ({ keys } = {}) => { /* (beta.14) keys: "Include keys and passwords" ticked (they go in as plain text) */
   let dir; try { dir = app.getPath('documents'); } catch { dir = require('os').homedir(); }
-  const r = await dialog.showSaveDialog(alive() ? win : undefined, { title: 'Back up (T)rustyShelf settings', defaultPath: freeName(dir, `(T)rustyShelf settings ${stamp()}`, '.json'), filters: [{ name: '(T)rustyShelf settings', extensions: ['json'] }] });
+  const r = await dialog.showSaveDialog(alive() ? win : undefined, { title: 'Back up (T)rustyShelf settings', defaultPath: freeName(dir, `(T)rustyShelf settings ${keys ? 'with keys ' : ''}${stamp()}`, '.json'), filters: [{ name: '(T)rustyShelf settings', extensions: ['json'] }] });
   if (!r || r.canceled || !r.filePath) return { ok: false, canceled: true };
-  const h = loadHistory(), hist = {}; for (const [k, v] of Object.entries(h)) hist[k] = { count: v.count, ms: v.ms, last: v.last };
-  const data = { app: 'TrustyShelf', version: appVersion(), backup: BACKUP_V, at: new Date().toISOString(), config: stripSecrets(cfg), history: hist };
-  try { await fs.promises.writeFile(r.filePath + '.tmp', JSON.stringify(data, null, 1)); await fs.promises.rename(r.filePath + '.tmp', r.filePath); }
+  const h = loadHistory(), hist = {}; for (const [k, v] of Object.entries(h)) hist[k] = { count: v.count, ms: v.ms, last: v.last, ...(v.first ? { first: v.first } : {}), ...(v.long ? { long: v.long } : {}) };
+  const data = { app: 'TrustyShelf', version: appVersion(), backup: BACKUP_V, at: new Date().toISOString(), config: stripSecrets(cfg), history: hist, ...updateflow.backupExtra(cfg, !!keys) };
+  try { await fs.promises.writeFile(r.filePath + '.tmp', JSON.stringify(data, null, 1), keys ? { mode: 0o600 } : undefined); await fs.promises.rename(r.filePath + '.tmp', r.filePath); }
   catch (e) { try { await fs.promises.unlink(r.filePath + '.tmp'); } catch {} log('settings backup failed', e.message); return { ok: false, error: e.message }; }
   log('Settings backed up'); return { ok: true, file: r.filePath };
 });
@@ -2985,21 +3427,23 @@ function restoredConfig(cur, b) {
 }
 // play history: per game the larger count / time and the later date, so nothing played since the backup is lost
 function mergeHistory(h, add) {
-  let n = 0; for (const [k0, v] of Object.entries(add || {})) { if (!isPlain(v)) continue; const k = String(k0).slice(0, 1024), e = h[k] || { count: 0, ms: 0, last: 0 };
-    h[k] = { count: Math.max(e.count, Math.max(0, +v.count || 0)), ms: Math.max(e.ms, Math.max(0, +v.ms || 0)), last: Math.max(e.last, Math.max(0, +v.last || 0)) }; n++; }
+  let n = 0; for (const [k0, v] of Object.entries(add || {})) { if (!isPlain(v) || k0 === '__proto__' || k0 === 'constructor' || k0 === 'prototype') continue; const k = String(k0).slice(0, 1024), e = (Object.prototype.hasOwnProperty.call(h, k) && h[k]) || { count: 0, ms: 0, last: 0 }; /* (beta.12: a restored backup can't reach the object's prototype) */
+    h[k] = { ...e, count: Math.max(e.count, Math.max(0, +v.count || 0)), ms: Math.max(e.ms, Math.max(0, +v.ms || 0)), last: Math.max(e.last, Math.max(0, +v.last || 0)) }; /* (beta.12: this game's own sessions stay; the earlier first played and the longer session win) */
+    if (+v.first > 0 && (!e.first || +v.first < e.first)) h[k].first = +v.first; if (+v.long > (e.long || 0)) h[k].long = +v.long; n++; }
   return n;
 }
 handle('settings:restore', async () => {
-  const r = await dialog.showOpenDialog(alive() ? win : undefined, { title: 'Restore (T)rustyShelf settings', properties: ['openFile'], filters: [{ name: '(T)rustyShelf settings', extensions: ['json'] }] });
+  const r = await openDialog(alive() ? win : undefined, { title: 'Restore (T)rustyShelf settings', properties: ['openFile'], filters: [{ name: '(T)rustyShelf settings', extensions: ['json'] }] });
   if (!r || r.canceled || !r.filePaths || !r.filePaths[0]) return { ok: false, canceled: true };
   let b; try { const st = await fs.promises.stat(r.filePaths[0]); if (st.size > 32 * 1024 * 1024) return { ok: false, error: 'That file is too big to be a settings backup.' }; b = JSON.parse(await fs.promises.readFile(r.filePaths[0], 'utf8')); }
   catch (e) { return { ok: false, error: 'That file couldn\'t be read as a settings backup.' }; }
   const why = badBackup(b); if (why) return { ok: false, error: why };
-  applyCfg(restoredConfig(cfg, b));
+  applyCfg(updateflow.withKeys(restoredConfig(cfg, b), b)); // (beta.14: a backup made with "Include keys and passwords" brings them back, sealed again for this PC)
   if (b.history) { const n = mergeHistory(loadHistory(), b.history); if (n) saveHistory(); }
-  log('Settings restored from a backup made with', String(b.version).slice(0, 20));
+  const later = updateflow.restoreExtra(b); // (beta.14) picks and sound / theme choices: put in at the next start
+  log('Settings restored from a backup made with', String(b.version).slice(0, 20), b.secrets ? '(with keys)' : '', later ? `(${later} more file(s) at the next start)` : '');
   if (alive()) { win.webContents.send('library:changed', { restored: 1 }); win.webContents.send('history:changed', { restored: 1 }); }
-  return { ok: true };
+  return { ok: true, later, keys: !!b.secrets };
 });
 
 // ---------- play history: forget it all ----------
@@ -3082,10 +3526,18 @@ async function makeReport() {
 }
 
 // ---------- account / API status (Settings → Accounts & services) ----------
-const API_SERVICES = ['ra', 'fanart', 'steamgriddb', 'screenscraper'];
+const API_SERVICES = ['ra', 'fanart', 'steamgriddb', 'screenscraper', 'igdb'];
+// (beta.14) IGDB: a Twitch developer app's Client ID + Secret; the test asks Twitch for an app token with them (the secret
+// is only ever sent to Twitch, never logged)
+async function igdbTest() { const k = cfg.keys || {};
+  try { const body = new URLSearchParams({ client_id: String(k.igdbId || '').trim(), client_secret: String(k.igdbSecret || '').trim(), grant_type: 'client_credentials' }).toString();
+    const r = await net.fetch('https://id.twitch.tv/oauth2/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body, signal: AbortSignal.timeout(15000) });
+    if (r.ok) { const j = await r.json().catch(() => null); return j && j.access_token ? { ok: true } : { ok: false, error: 'Twitch gave no token' }; }
+    return { ok: false, error: r.status === 400 || r.status === 403 ? 'Twitch didn\'t accept this Client ID and Secret' : 'Twitch answered ' + r.status };
+  } catch (e) { return { ok: false, error: 'Couldn\'t reach Twitch: ' + (e && e.message || e) }; } }
 let apiStat = null; const apiStatFile = () => path.join(app.getPath('userData'), 'api-status.json');
 function apiStatusLoad() { if (apiStat) return apiStat; apiStat = {}; try { const j = JSON.parse(fs.readFileSync(apiStatFile(), 'utf8')); if (isPlain(j)) for (const s of API_SERVICES) if (isPlain(j[s])) apiStat[s] = j[s]; } catch {} return apiStat; }
-function apiConfigured(s) { return s === 'ra' ? !!(cfg.ra && cfg.ra.user && cfg.ra.key) : s === 'fanart' || s === 'steamgriddb' ? !!(cfg.keys && cfg.keys[s]) : s === 'screenscraper' ? require('./main/screenscraper').configured() : false; }
+function apiConfigured(s) { return s === 'ra' ? !!(cfg.ra && cfg.ra.user && cfg.ra.key) : s === 'fanart' || s === 'steamgriddb' ? !!(cfg.keys && cfg.keys[s]) : s === 'screenscraper' ? require('./main/screenscraper').configured() : s === 'igdb' ? !!(cfg.keys && cfg.keys.igdbId && cfg.keys.igdbSecret) : false; }
 // what the screen shows: the last result, or 'none' while there's no account / key (a stale ok must not show for a removed key)
 function apiStatusView() { const st = apiStatusLoad(), out = {}; for (const s of API_SERVICES) out[s] = apiConfigured(s) ? (st[s] || { state: 'none', at: 0, msg: 'Not checked yet' }) : { state: 'none', at: 0, msg: 'Not set up' }; return out; }
 function apiStatusSave() { writeAtomic(apiStatFile(), JSON.stringify(apiStat)).catch(e => log('api status save', e.message)); } // (both services re-tested at once used to share one .tmp)
@@ -3104,10 +3556,11 @@ function testApi(s) {
       const r = await require('./main/screenscraper').test();
       res = r.ok ? { state: 'ok', at: Date.now(), msg: 'Working', ...(r.left != null ? { left: r.left } : {}) } : { state: 'fail', at: Date.now(), msg: scrubText(String(r.error || 'not accepted')).slice(0, 300) };
     } else {
-      const r = s === 'steamgriddb' ? await require('./main/steamgrid').test(cfg.keys.steamgriddb) : await fanartTest(cfg.keys.fanart);
+      const r = s === 'steamgriddb' ? await require('./main/steamgrid').test(cfg.keys.steamgriddb) : s === 'igdb' ? await igdbTest() : await fanartTest(cfg.keys.fanart);
       res = r.ok ? { state: 'ok', at: Date.now(), msg: 'Key works' } : { state: 'fail', at: Date.now(), msg: scrubText(String(r.error || 'not accepted')).slice(0, 300) };
     }
     apiStatusLoad()[s] = res; apiStatusSave();
+    if (s === 'igdb' && res.state === 'ok' && lastLib) setTimeout(() => { if (alive()) moreShotsBg(lastLib); }, 5000); // (beta.14) IGDB just connected: the background look for screenshots and info starts now, not at the next scan
     return res;
   })().finally(() => { apiRuns[s] = null; });
 }
@@ -3120,7 +3573,10 @@ function retestSoon(s) {
 }
 handle('api:status', () => apiStatusView());
 // per console: are achievements on and signed in inside its emulator? (reads the emulators' own settings; never tokens)
-handle('ra:emulators', () => require('./main/raemu').check({ ...cfg, systems: Object.fromEntries(Object.entries(cfg.systems).map(([k, v]) => [k, v ? { ...v, emulator: emuPath(v.emulator) } : v])) }, ra.CONSOLE_ID)); // real paths ({app}, %VAR%, quotes), as a launch uses
+handle('ra:emulators', async () => { const L = await require('./main/raemu').check({ ...cfg, systems: Object.fromEntries(Object.entries(cfg.systems).map(([k, v]) => [k, v ? { ...v, emulator: emuPath(v.emulator) } : v])) }, ra.CONSOLE_ID); // real paths ({app}, %VAR%, quotes), as a launch uses
+  const x = xeniaExe(); if (x && process.platform === 'win32') { let s; try { s = await xeniaach.status(x); } catch { s = { state: 'unknown', user: '', detail: 'Could not read Xenia settings' }; } L.push({ system: 'x360', emulator: 'Xenia', exeKey: path.resolve(x).toLowerCase(), xbox: true, ...s }); } // (beta.14) Xbox 360 achievements: Xenia's profile
+  const r = rpcs3Exe(); if (r) { let s; try { s = await rpcs3troph.status(r); } catch { s = { state: 'unknown', user: '', detail: 'Could not read RPCS3 settings' }; } L.push({ system: 'ps3', emulator: 'RPCS3', exeKey: path.resolve(r).toLowerCase(), ...s }); } // (PS3 trophies)
+  return L; });
 handle('api:test', async ({ service } = {}) => { const s = String(service || ''); if (retestT[s]) { clearTimeout(retestT[s]); retestT[s] = null; } /* tested now: the re-test the save queued isn't needed */ await testApi(s); const v = apiStatusView()[s]; if (alive()) win.webContents.send('api:status', apiStatusView()); return v; });
 // temp folders a crash or power cut left behind (manual downloads, e-book unpacking)
 function sweepTemp() {
@@ -3177,10 +3633,14 @@ if (firstInstance) app.whenReady().then(() => { try { startUp(); } catch (e) {
 } });
 function startUp() {
   if (session && session.defaultSession) denyPermissions(session.defaultSession);
+  try { updateflow.early(); } catch (e) { log('Keep setup at start:', e.message); } // (beta.14) a setup brought over / Undo put in, how the last update went, installs.json
   config.init(app.getPath('userData'), log);
   arcadenames.init(app.getPath('userData'), log); // (beta.7) arcade game names, main/arcadenames.js
   emusetup.init({ log, dataDir: app.getPath('userData'), appRoot: paths.appRoot() }); racores.init({ log }); previews.init({ log, dataDir: app.getPath('userData'), appRoot: paths.appRoot() }); ytclips.init({ log, dataDir: app.getPath('userData') }); addgames.init({ log });
   cfg = unsealed(config.load()); i18nMain.setActive(cfg.ui.language === 'pt'); presence.configure({ enabled: cfg.ui.discordPresence, appId: cfg.ui.discordAppId, logger: log }); { const fx = fixXenia(cfg); if (fx !== cfg) { cfg = fx; try { persistCfg(cfg); } catch {} } } applyArtLibrary();
+  // (beta.12) a Steam Deck's 7" 1280x800 screen: TV-sized labels came out ~1.4 mm, and the automatic scale (by height, 800)
+  // stays at 1. Once (deckScaled), Interface size starts at 115%; a size chosen in Settings later is never changed again
+  if (linux.isLinux && steamdeck.info().deck && !cfg.ui.deckScaled) { cfg = { ...cfg, ui: { ...cfg.ui, uiScale: Math.max(1.15, +cfg.ui.uiScale || 1), deckScaled: true } }; try { persistCfg(cfg); log('Steam Deck: Interface size starts at', cfg.ui.uiScale); } catch {} }
   { const here = paths.appRoot(), L = Array.isArray(cfg.ui.installs) ? cfg.ui.installs.filter(x => typeof x === 'string') : []; if (!L.some(x => x.toLowerCase() === here.toLowerCase())) { cfg.ui.installs = [here, ...L].slice(0, 6); try { persistCfg(cfg); } catch {} } } // where (T)rustyShelf has run from: a later move can offer the magazines left here
   // consoles added in an update (PS5): found once, as setup would have (an emulator or games folder set by hand is kept)
   { const known = Array.isArray(cfg.ui.knownSystems) ? cfg.ui.knownSystems : [], add = ['ps5', 'sw2'].filter(id => !known.includes(id) && cfg.systems[id]);

@@ -38,8 +38,15 @@
   }
   // the Art Studio's part tabs and its first row of versions
   const artTop = () => union([document.querySelector('#bss .bsa-parts'), ...[...document.querySelectorAll('#bss .bsa-card')].slice(0, 4)]);
-  // Settings' sidebar: Consoles, PC games and Custom games
-  const addRows = () => union([...document.querySelectorAll('#bss .bss-nav')].filter(e => /^(Consoles|PC games|Custom games)\b/.test(e.textContent.trim())));
+  // Settings' sidebar: Consoles, PC games and Custom games. (beta.14, Windows / Linux: Settings in eight tabs, so it's the
+  // Library tab and its PC games / Custom games / console rows; the Thor's Settings keeps the old sidebar entries)
+  const addRows = () => {
+    const old = [...document.querySelectorAll('#bss .bss-nav')].filter(e => /^(Consoles|PC games|Custom games)\b/.test(e.textContent.trim()));
+    if (old.length) return union(old);
+    const lib = [...document.querySelectorAll('#bss .bss-nav')].filter(e => shown(e) && /^Library\b/.test(e.textContent.trim()));
+    const rows = [...document.querySelectorAll('#bss .bss-row')].filter(e => { const n = e.querySelector('.nm'); return shown(e) && n && /^(Consoles|PC games|Custom games|Add games|Rescan)/i.test(n.textContent.trim()); });
+    return rows.length || lib.length ? union([...lib, ...rows.slice(0, 4)]) : null;
+  };
 
   // ---------- moving between the screens ----------
   async function toShelf() {
@@ -82,8 +89,12 @@
       keys: [[{ pad: ['←', '→'], kbd: ['←', '→'] }, 'Front, back, spine, disc'], [{ pad: ['x'], kbd: ['Enter'] }, 'Use this version'], [{ pad: ['o'], kbd: ['Esc'] }, 'Back to the shelf']] },
     { k: 'Adding games', t: 'Add more games', p: 'Consoles: point (T)rustyShelf at a games folder. PC games and Custom games: add anything else, one at a time or a whole folder.',
       enter: async () => { await toShelf(); if (window.Setup && Setup.open) Setup.open({ page: 'games' }); await until(() => settingsOn() && !!addRows(), 3000); }, target: addRows,
-      keys: [[{ pad: ['⧉'], kbd: ['S'] }, 'Settings']] },
-    { k: 'Done', t: 'That’s the basics', p: 'The museum has a short tour of its own the first time you go in. Watch this one again from Settings · Shelf · Show the tour.', enter: toShelf, last: true,
+      keys: [[{ pad: ['☰'], kbd: ['S'] }, { pad: 'Menu, then Settings', kbd: 'Settings' }]] },
+    // (beta.12, Linux / Steam Deck only) there's no Home menu during a game there: how to get back, and Steam's layout
+    { k: 'Leaving a game', t: 'Back to the shelf', p: 'Hold View and Menu together for a second and a half: the game closes and the shelf comes back. (In Steam’s Game Mode, the Steam button’s Exit game closes (T)rustyShelf too.) If the controller acts oddly, set (T)rustyShelf’s controller layout in Steam to Gamepad with mouse trackpad.',
+      skip: () => !(window.bsPlatform && bsPlatform.os === 'linux'), enter: toShelf,
+      keys: [[{ pad: ['⧉', '☰'], kbd: null, kbdText: 'In the game: its own quit key', padText: 'Hold' }, 'Close the game']] },
+    { k: 'Done', t: 'That’s the basics', p: 'The museum has a short tour of its own the first time you go in. Watch this one again from Settings · ' + (window.bsPlatform && bsPlatform.os === 'android' ? 'Shelf' : 'Shelf & museum · More options') + ' · Show the tour.', enter: toShelf, last: true,
       keys: [[{ pad: ['⧉'], kbd: ['M'], padText: 'Hold' }, 'Museum']] },
   ];
 
@@ -159,7 +170,8 @@
     const L = list(); i = Math.max(0, Math.min(L.length - 1, n)); const s = L[i], my = ++gen;
     // the spotlight closes at once (it used to stay on the last part while the next screen opened, then slide across late)
     busy = true; el.classList.add('moving'); el.querySelector('.bt-spot').classList.add('none'); spinStop();
-    try { await s.enter(); } catch (e) { console.error('tour step', s.k, e); }
+    const run = entering = Promise.resolve().then(() => s.enter()).catch(e => console.error('tour step', s.k, e));
+    await run; if (entering === run) entering = null;
     if (my !== gen || !on) return;
     await settle(s, 1500); if (my !== gen || !on) return;
     paint(s, i, L.length); place(s); el.classList.remove('moving'); busy = false;
@@ -167,7 +179,7 @@
     // (moved since, e.g. a late layout: placed again only if it really did, never a second jump for nothing)
     await wait(450); if (my !== gen || !on) return; await settle(s, 600); if (my === gen && on) place(s);
   }
-  let spinT = 0;
+  let spinT = 0, entering = null;
   function spinStart(my) { spinStop(); spinT = setInterval(() => { const t = T(); if (my !== gen || !on || !t || t.mode() !== 'inspect') { spinStop(); return; } t.inspectTurn(); }, 2200); }
   function spinStop() { if (spinT) { clearInterval(spinT); spinT = 0; } }
   function go(d) { if (!on || busy) return; const L = list(); if (d > 0 && i >= L.length - 1) { end(); return; } if (i + d < 0) return; show(i + d); }
@@ -177,6 +189,9 @@
     el.classList.remove('on'); el.setAttribute('aria-hidden', 'true');
     // closed first: Settings saves its own copy of the settings as it closes, which would undo tourDone saved before it
     await toShelf();
+    // ended while a step was still opening its screen (Settings takes a moment to come up): once it's up, it goes too
+    const late = entering; entering = null;
+    if (late) { await late; if (settingsOn()) { try { await Settings.close(); } catch {} await until(() => !settingsOn(), 1500); } }
     const t = T(); if (t) { t.uiSet('tourDone', true); t.poke(); } // (the idle wait for attract mode starts again from now)
     try { localStorage.removeItem('bs-tour-pending'); } catch {}
     setTimeout(() => { if (!on && el) { el.querySelector('.bt-spot').classList.add('none'); } }, 300);

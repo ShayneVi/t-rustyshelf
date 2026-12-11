@@ -28,14 +28,19 @@ const isRetroArch = exe => /^(retroarch|org\.libretro\.retroarch|retroarch.*\.ap
 // packaged cores, and a cores folder beside the program (Steam's RetroArch)
 function retroCore(exe, core) {
   const home = os.homedir(), dir = path.dirname(String(exe || ''));
-  const cfgDirs = [path.join(home, '.config', 'retroarch'), path.join(home, '.var', 'app', 'org.libretro.RetroArch', 'config', 'retroarch'), dir];
+  // (beta.14) an AppImage can keep its own portable home or config beside it (<name>.AppImage.home / .config): RetroArch's
+  // settings and downloaded cores are there then, not in ~/.config (a player had to symlink them for (T)rustyShelf to see them)
+  const img = /\.appimage$/i.test(String(exe || '')) ? String(exe) : '';
+  // [config folder, the home "~" means in its retroarch.cfg]
+  const cfgs = [...(img ? [[path.join(img + '.config', 'retroarch'), home], [path.join(img + '.home', '.config', 'retroarch'), img + '.home']] : []),
+    [path.join(home, '.config', 'retroarch'), home], [path.join(home, '.var', 'app', 'org.libretro.RetroArch', 'config', 'retroarch'), home]];
   const dirs = [];
-  for (const c of cfgDirs) {
+  for (const [c, h] of [...cfgs, [dir, home]]) {
     let t = ''; try { t = fs.readFileSync(path.join(c, 'retroarch.cfg'), 'utf8'); } catch { continue; }
     const m = /^\s*libretro_directory\s*=\s*"([^"]*)"/m.exec(t);
-    if (m && m[1] && m[1] !== 'default') dirs.push(m[1].replace(/^~(?=\/|$)/, home).replace(/^:\/?/, dir + '/'));
+    if (m && m[1] && m[1] !== 'default') dirs.push(m[1].replace(/^~(?=\/|$)/, h).replace(/^:\/?/, dir + '/'));
   }
-  dirs.push(...cfgDirs.slice(0, 2).map(c => path.join(c, 'cores')), path.join(dir, 'cores'), '/usr/lib/libretro', '/usr/lib/x86_64-linux-gnu/libretro', '/usr/lib64/libretro');
+  dirs.push(...cfgs.map(([c]) => path.join(c, 'cores')), path.join(dir, 'cores'), '/usr/lib/libretro', '/usr/lib/x86_64-linux-gnu/libretro', '/usr/lib64/libretro');
   for (const d of dirs) { const f = path.join(d, core + '_libretro.so'); try { if (fs.statSync(f).isFile()) return f; } catch {} }
   return null;
 }
@@ -68,4 +73,21 @@ function zipList(file) {
   return null;
 }
 
-module.exports = { isLinux, appRoot, isRetroArch, retroCore, unzip, unzipAsync, zipList };
+// (beta.12) one fixed name for (T)rustyShelf's AppImage, ~/.local/share/trustyshelf/TrustyShelf.AppImage: a link pointed at the
+// AppImage that's running, each time it starts. Steam's shortcut and Start at login use it, so a new version (a new file
+// name: TrustyShelf-<version>-linux.AppImage) doesn't leave them pointing at a file that's gone. '' outside an AppImage
+function stableAppImage(env = process.env, home = os.homedir()) {
+  if (!isLinux && !env.BS_FAKE_LINUX) return '';
+  const cur = env.APPIMAGE; if (!cur) return '';
+  let real = cur; try { real = fs.realpathSync(cur); } catch {}
+  const link = path.join(env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'trustyshelf', 'TrustyShelf.AppImage');
+  if (path.resolve(real) === path.resolve(link)) return link;
+  try {
+    let st = null; try { st = fs.lstatSync(link); } catch {}
+    if (st && !st.isSymbolicLink()) return real; // (a real file kept there by hand is never replaced)
+    let now = null; try { now = fs.readlinkSync(link); } catch {}
+    if (now !== real) { fs.mkdirSync(path.dirname(link), { recursive: true }); if (st) { try { fs.unlinkSync(link); } catch {} } fs.symlinkSync(real, link); }
+    return link;
+  } catch { return real; } // (a folder that can't be written: the AppImage itself, as before)
+}
+module.exports = { isLinux, appRoot, isRetroArch, retroCore, unzip, unzipAsync, zipList, stableAppImage };

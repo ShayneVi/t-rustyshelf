@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="themes-extra.css">
 <link rel="stylesheet" href="tour.css">
 <link rel="stylesheet" href="details2.css">
+  <link rel="stylesheet" href="picker.css">
 <link rel="stylesheet" href="find.css">
 <script src="i18n-pt-data.js"></script>
 <script src="i18n.js"></script>
@@ -247,7 +248,16 @@
   <div class="achv" id="achv" aria-hidden="true">
     <div class="ach-head"><img id="achIcon" alt="" hidden><div class="ach-head-main"><div class="d-kicker">RetroAchievements</div><div class="ach-title" id="achTitle"></div><div class="ach-bar"><i id="achBar"></i></div><div class="ach-sub" id="achSub"></div></div></div>
     <div class="ach-tabs" id="achTabs"></div>
-    <div class="ach-list" id="achList"></div>
+    <div class="ach-body">
+      <div class="ach-list" id="achList"></div>
+      <aside class="ach-card" id="achCard" aria-live="polite" hidden>
+        <div class="ach-card-top"><img class="ach-big" alt="" decoding="async"><div class="ach-tier"></div></div>
+        <div class="ach-card-t"></div><div class="ach-card-d"></div>
+        <div class="ach-tags"></div>
+        <div class="ach-facts"></div>
+        <div class="ach-rare"><i></i></div><div class="ach-when"></div>
+      </aside>
+    </div>
     <nav class="hints ach-hints" id="achHints"></nav>
   </div>
   <div class="museum" id="museum" aria-hidden="true">
@@ -260,6 +270,7 @@
   <div class="toast" id="toast"></div>
 </div>
 <script src="perf.js"></script>
+  <script src="picker.js"></script>
 <script src="find.js"></script>
 <script src="vendor/three.bundle.js"></script>
 <script src="consolefit.js"></script>
@@ -272,8 +283,8 @@
 <script src="themes-extra.js"></script>
 <script src="themes-console.js"></script>
 <script src="songs.js"></script>
+<script src="instrument.js"></script>
 <script src="sound.js"></script>
-<script src="usermusic.js"></script>
 <script src="covers.js"></script>
 <script src="../shared/emuname.js"></script>
 <script src="../shared/museum-layout.js"></script>
@@ -283,6 +294,7 @@
 <script src="companion/tv-input.js"></script>
 <script src="whatsnew.js"></script>
 <script src="systems-extra.js"></script>
+<script src="achgroup.js"></script>
 <script src="app.js"></script>
 <script src="tour.js"></script>
 </body>

@@ -23,7 +23,7 @@ const STYLE={
   x360:{id:"x360",rc:0.04,re:0.22,hue:115,ratio:0.711,depth:0.104,edge:.018,wrap:1 /* (beta.11) one printed sheet round front, spine and back, as on the real case; it looked like three inlays */,caseColor:"#1a7f1a",caseSide:"#0f5a12",spineInk:"#ffffff",band:{bg:"#107c10",fg:"#ffffff",label:"XBOX 360"},spineBand:{bg:"#107c10",fg:"#ffffff",label:"X360"},tint:["#145a16","#061a07"],glow:"#7ee87e"},
   xboxone:{id:"xboxone",rc:0.04,re:0.22,hue:118,ratio:0.711,depth:0.104,edge:.03,caseColor:"#107c10",caseSide:"#0b580b",spineInk:"#ffffff",band:{bg:"#107c10",fg:"#ffffff",label:"XBOX ONE"},spineBand:{bg:"#107c10",fg:"#ffffff",label:"XBOX ONE"},tint:["#145a16","#061a07"],glow:"#7ee87e"}, // (supalii's fork)
   psp:{id:"psp",rc:0.055,re:0.24,hue:235,ratio:0.589,depth:0.14,edge:.03,caseColor:"#101014",caseSide:"#07070a",spineInk:"#e8e8f0",band:{bg:"#0a0a0d",fg:"#ffffff",label:"PSP"},spineBand:{bg:"#0a0a0d",fg:"#ffffff",label:"PSP"},tint:["#4a4f63","#0b0c12"],glow:"#cfd6ff"},
-  n3ds:{id:"n3ds",rc:0.05,re:0.24,hue:352,ratio:1.127,depth:0.1,h:.64,edge:.03,caseColor:"#f4f4f6",caseSide:"#dcdde2",spineInk:"#3a3d45",band:{bg:"#ffffff",fg:"#d40f2a",label:"NINTENDO 3DS"},spineBand:{bg:"#ffffff",fg:"#d40f2a",label:"3DS"},tint:["#c0182e","#3a0710"],glow:"#ff7a8a"},
+  n3ds:{id:"n3ds",rc:0.05,re:0.24,hue:352,ratio:1.107,depth:0.089,h:.64,edge:.03,caseColor:"#f4f4f6",caseSide:"#dcdde2",spineInk:"#3a3d45",band:{bg:"#ffffff",fg:"#d40f2a",label:"NINTENDO 3DS"},spineBand:{bg:"#ffffff",fg:"#d40f2a",label:"3DS"},tint:["#c0182e","#3a0710"],glow:"#ff7a8a"},
   pc:{id:"pc",rc:0.02,re:0.16,hue:207,ratio:.667,depth:.07,edge:0,caseColor:"#1b1f27",caseSide:"#11141a",spineInk:"#dfe8f3",band:null,spineBand:{bg:"#11141a",fg:"#8fb4d9",label:"PC"},tint:["#1d4a6e","#0a121c"],glow:"#8fc3ff"},
   // (beta.4) Custom: PC ports, recomps and games added by hand (Quiver's too); the PC case in a warm tint
   custom:{id:"custom",rc:0.02,re:0.16,hue:28,ratio:.667,depth:.07,edge:0,caseColor:"#211b17",caseSide:"#15110e",spineInk:"#f3e6da",band:null,spineBand:{bg:"#15110e",fg:"#e0a878",label:"PC"},tint:["#6e3f1d","#1c120a"],glow:"#ffbf8a"},
@@ -34,6 +34,8 @@ const WORDMARKS={home:["Home","Continue & favorites"],gc:["GameCube","Home conso
 STYLE.xsx=STYLE.xboxone;STYLE.xone=STYLE.xboxone;
 STYLE.all=STYLE.home;WORDMARKS.all=["All Games","Whole library"];
 if(window.BS_SYSTEMS_EXTRA){Object.assign(STYLE,BS_SYSTEMS_EXTRA.style||{});Object.assign(WORDMARKS,BS_SYSTEMS_EXTRA.wordmarks||{})} // extra shelves (renderer/systems-extra.js)
+// (beta.14) what a case is made of: systems-extra.js names it (box, jewel, long); the rest are moulded keep cases
+const packOf=s=>s.pack||(s.rc<=.012?(s.depth<.1?"jewel":"box"):"keep");
 const APP_HUE={stremio:265,nuvio:200};
 
 /* ---------- state ---------- */
@@ -41,11 +43,11 @@ const APP_HUE={stremio:265,nuvio:200};
 const ANDROID=!!(window.bsPlatform&&bsPlatform.os==="android");
 let fxOn=true;
 let glowEls=null,lastGlow="",letterAnim=null;
-let reduceMotion=false; // Settings → Display → Reduce motion (on top of the system's own setting)
+let reduceMotion=false,rmPref=false; // Settings → Performance → Reduce motion: Off (false, the default: every effect), On (true), Follow Windows ("system"); reduceMotion is the result
 const PADMAP={swap:false};window.BS_PAD={confirm:0,back:1}; // Settings → Controller → Confirm button (see applyConfirm)
 // Scroll speed: how soon a held direction starts repeating on the shelf (and the museum wall), and how fast it goes
 const SCROLL={relaxed:{f:1.4,kbd:95},normal:{f:1,kbd:0},fast:{f:.7,kbd:0}};let scrollCfg=SCROLL.normal,kbdMoveAt=0;
-const reducedMQ=matchMedia("(prefers-reduced-motion: reduce)"),reduced=()=>reduceMotion||reducedMQ.matches;
+const reducedMQ=matchMedia("(prefers-reduced-motion: reduce)"),reduced=()=>reduceMotion; /* (beta.12) Windows' own "Animation effects" switch counts only under Follow Windows: off by itself it made the shelf jump from game to game */
 let shelves=[],sysIdx=0,sel=0,flipped=false,spin=0,mode="browse",inputMode="kbd",soundOn=true,touchBack=false; /* touchBack: see BS_TOUCH.back */
 let slots=[],bw=240,bh=340,bd=24,OS=1,themes={},cfgInfo=null;
 const cur=()=>shelves[sysIdx];
@@ -97,11 +99,11 @@ function argsPreview(tpl,rom){return (tpl||"").replace(/\{rom\}/g,rom||"")}
 // Games and shelf tiles you've hidden (Details → Hide from shelf; Settings → Hidden games & tiles; supalii's fork: the Open
 // emulator and Surprise me tiles too) never reach a shelf, so Home, the museum,
 // Shuffle, attract mode and letter jumps all skip them; the scan itself stays whole (lastLib) for the Settings list.
-let lastLib=null,reshelfWanted=false;
+let lastLib=null;
 function hiddenSet(){const h=cfgInfo&&cfgInfo.config.ui.hidden;return new Set(Array.isArray(h)?h.map(String):[])}
 function prepare(list){
   const hid=hiddenSet();
-  const out=list.map(s0=>{
+  const out=addsShelves(list).map(s0=>{
     const all=s0.games||[],games=hid.size?all.filter(g=>!hid.has(String(g.id))):all,s={...s0,games,_hiddenN:all.length-games.length};
     const items=games.map(g=>{const seed=hash(g.title);return {...g,seed,hue:g.kind==="app"?(APP_HUE[g.appId]||seed%360):seed%360,scene:g.kind==="app"?"media":undefined}});
     if(s.kind==="console"&&s.hasEmulator&&!hid.has("emu-"+s.id)&&!(cfgInfo&&cfgInfo.config.ui.emuCase===false)){ // (beta.11) Settings → Shelf → Emulator case off: no "Open <emulator>" case
@@ -182,16 +184,17 @@ function filterFn(v){
   return ()=>true;
 }
 function arrange(){
-  const keep=filterFn(filterBy);
+  const keep=filterFn(filterBy),own=addsIndex();
   allShelves.forEach(sh=>{if(sh.kind==="home"||!sh.items)return;if(!sh._base)sh._base=sh.items.slice();
-    const idx=new Map(sh._base.map((g,i)=>[g,i])),base=(a,b)=>idx.get(a)-idx.get(b);
+    const B=addsInto(sh,own); /* (beta.14) + Add to…: the games added to this shelf, among its own by title */
+    const idx=new Map(B.map((g,i)=>[g,i])),base=(a,b)=>idx.get(a)-idx.get(b);
     const by=(f,desc)=>(a,b)=>{const x=f(a),y=f(b);if(x==null&&y==null)return base(a,b);if(x==null)return 1;if(y==null)return -1;return (desc?y-x:x-y)||base(a,b)};
     const customList=(cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.customSort&&cfgInfo.config.ui.customSort[sh.id])||[];
     const customMap=new Map(customList.map((id,i)=>[String(id),i]));
     const customCmp=(a,b)=>{const ia=customMap.has(String(a.id))?customMap.get(String(a.id)):999999,ib=customMap.has(String(b.id))?customMap.get(String(b.id)):999999;return (ia-ib)||base(a,b)};
     const cmp={year:by(yearOf),recent:by(g=>histOf(g)&&histOf(g).last||null,true),most:by(g=>histOf(g)&&histOf(g).ms||null,true),rating:by(ratingOf,true),custom:customCmp,
       genre:(a,b)=>{const x=genreOf(a),y=genreOf(b);if(x===y)return base(a,b);if(!x)return 1;if(!y)return -1;return x.localeCompare(y)}}[sortBy]||base;
-    sh.items=[...sh._base.filter(g=>!isGame(g)&&!g.tail),...sh._base.filter(isGame).filter(keep).sort(cmp),...sh._base.filter(g=>g.tail)]; // (beta.7: a tail tile, the Custom shelf's Add games, stays last)
+    sh.items=[...B.filter(g=>!isGame(g)&&!g.tail),...B.filter(isGame).filter(keep).sort(cmp),...B.filter(g=>g.tail)]; // (beta.7: a tail tile, the Custom shelf's Add games, stays last)
   });
 }
 function moveGameCustom(shelf,game,dir){
@@ -216,6 +219,30 @@ function moveGameCustom(shelf,game,dir){
   applyArrange();
   toast(`Moved ${game.title} ${dir<0?"earlier":"later"}`);
 }
+/* (beta.14, Windows / Linux) + Add to… (quick menu, Details' ···): any game shown on another console's shelf, or PC or
+   Custom, as well as its own. cfg.ui.shelfAdds { "<shelf id>": ["<game id>", ...] }. The added game is the same object as on
+   its own shelf (its own art, it starts exactly as it does there: shelfFor() is still its own shelf); on the shelf it was
+   added to it gets that shelf's case shape (mount() uses the shelf's style) and sits among the shelf's own games by title.
+   sh._base keeps only the shelf's own games (Home, Find, the museum and the counts read that); sh._adds is the set of
+   games added to it (sh.items has both). Kid mode: a game whose own shelf is hidden from kids isn't added anywhere */
+function addsMap(){const m=!ANDROID&&cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.shelfAdds;return m&&typeof m==="object"&&!Array.isArray(m)?m:null}
+function addsIndex(){const M=addsMap();if(!M||!Object.keys(M).length)return null;const own=new Map();
+  for(const sh of allShelves){if(!sh||sh.kind==="home")continue;for(const g of (sh._base||sh.items||[]))if(g&&isGame(g)&&!own.has(String(g.id)))own.set(String(g.id),{g,sh})}
+  return own}
+function addsInto(sh,own){sh._adds=null;const B=sh._base,L=own&&addsMap()[sh.id];if(!Array.isArray(L)||!L.length)return B;
+  const k=kidOn()&&cfgInfo.config.ui.kid,hid=new Set(((k&&k.hidden)||[]).map(String)),mine=new Set(B.filter(isGame).map(g=>String(g.id))),add=[];
+  for(const id of L){const e=own.get(String(id));if(!e||e.sh===sh||mine.has(String(id))||hid.has(String(e.sh.id))||add.includes(e.g))continue;add.push(e.g)}
+  if(!add.length)return B;sh._adds=new Set(add);const out=B.slice();
+  for(const g of add.sort(autoCmp)){let i=out.findIndex(x=>isGame(x)&&!sh._adds.has(x)&&autoCmp(x,g)>0);if(i<0){i=out.length;while(i>0&&out[i-1].tail)i--}out.splice(i,0,g)}
+  return out}
+// a shelf's own games (not the ones added to it), as arranged
+const ownItems=sh=>sh._adds?(sh.items||[]).filter(g=>!sh._adds.has(g)):(sh.items||[]);
+// PC or Custom with games added to it but none of its own (main.js only makes them when they have games): made here
+function addsShelves(list){const M=addsMap();if(!M)return list;let out=list;
+  for(const [id,name] of [["pc","PC"],["custom","Custom"]]){const L=M[id];if(!Array.isArray(L)||!L.length||out.some(s=>s&&s.id===id))continue;const want=new Set(L.map(String));
+    if(!out.some(s=>s&&s.id!==id&&(s.games||[]).some(g=>g&&want.has(String(g.id)))))continue;
+    const sh={id,kind:"steam",name,games:[]},at=out.findIndex(s=>s&&s.id==="media");out=out.slice();if(at<0)out.push(sh);else out.splice(at,0,sh)}
+  return out}
 // re-sort/filter and rebuild, keeping the selected game in view when it's still on the shelf
 function applyArrange(){
   const keepG=curGame();arrange();buildHome();if(!cur())return;
@@ -269,17 +296,21 @@ function buildHome(){
   ALL_SHELF.items=allUni;ALL_SHELF.games=allUni;
   // (beta.7) your collections (Details → Collections; cfg.ui.collections [{id,name,ids}]): shelves of your own right after
   // Home, mixing consoles the way Home does (each case keeps its own console's look); the games in the order added
-  const cols=[],byId=new Map(all.map(g=>[String(g.id),g]));
+  const cols=[],byId=new Map(all.map(g=>[String(g.id),g])),keep=cur(),U=autoNeeded()?[...new Set(byId.values())]:null,ctx={keep,byId};
+  // (beta.14) the automatic shelves you switched on (Settings → Library → My shelves), between Home and your own shelves
+  const autos=U?autoBuilt(U,ctx):[];
   for(const c of ((cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.collections)||[])){
+    if(!c||!c.id||!Array.isArray(c.ids))continue;const id="col-"+c.id;
+    // (beta.14) a shelf that fills itself (c.rule): its games come from the rule, not the ones picked by hand
+    if(c.rule&&c.rule.kind&&U){const sh=autoShelf(id,String(c.name||"Collection"),"Your collection",autoRuleGames(c.rule,U),ctx);if(sh)cols.push(sh);continue}
     if(!c||!c.id||!Array.isArray(c.ids))continue;const its=c.ids.map(id=>byId.get(String(id))).filter(Boolean);
     /* ((T)rustyShelf, its discussion 33) a tag shelf: the games of every console whose genres include the tag ("Racing" also
        finds "Racing / Driving"), after the ones added by hand, in title order */
     if(c.tag){const t=tagKey(c.tag),have=new Set(its.map(g=>g.id));allUni.filter(g=>!have.has(g.id)&&genresOf(g).some(x=>tagKey(x).split(/ *[\/,&] */).includes(t)||tagKey(x)===t)).forEach(g=>its.push(g))}
     if(!its.length)continue;
-    const id="col-"+c.id;STYLE[id]=STYLE[id]||STYLE.home||STYLE.media;WORDMARKS[id]=[String(c.name||"Collection"),"Your collection"];
+    STYLE[id]=STYLE[id]||STYLE.home||STYLE.media;WORDMARKS[id]=[String(c.name||"Collection"),"Your collection"];
     let sh=COLS.get(id);if(!sh){sh={id,kind:"home",col:true,name:"",games:[],items:[],hasEmulator:false};COLS.set(id,sh)}
-    sh.name=String(c.name||"Collection");sh.items=its;sh.games=its;cols.push(sh)}
-  const keep=cur();
+    sh.auto=false;sh.name=String(c.name||"Collection");sh.items=its;sh.games=its;cols.push(sh)}
   let list=allShelves.filter(s=>s!==HOME&&s!==ALL_SHELF);
   // Android: a console set up without any games yet (RetroArch alone can enable a dozen) gets no tab of its own; if that
   // would leave nothing at all, they stay so the shelf can still say what to do next
@@ -287,9 +318,65 @@ function buildHome(){
   const topShelves=[];
   if(items.length)topShelves.push(HOME);
   if(cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.allShelf&&allUni.length)topShelves.push(ALL_SHELF);
-  shelves=[...topShelves,...cols,...list];
+    shelves=[...topShelves,...autos,...cols,...list];
+  if(typeof kidShelves==="function")shelves=kidShelves(shelves);
   const i=shelves.indexOf(keep);sysIdx=i>=0?i:Math.min(sysIdx,Math.max(0,shelves.length-1));
 }
+// (beta.14) automatic shelves: cfg.ui.autoShelves {recent, most, playing, finished, never, genre}, each off until switched
+// on, and My shelves that fill themselves: c.rule {kind: "genre" | "status" | "never" | "console", value}. Made where Home
+// is (buildHome), never per frame. The shelf on screen keeps its cases until you leave it (a game played or a Status set
+// would shift them under you), unless its games are gone; reHome() (Settings changed them) remakes it too
+const AUTO_SHELVES=[["recent","Recently played","Your last games"],["most","Most played","By play time"],["playing","Playing","Your status"],["finished","Finished","Your status"],["never","Never played","Not started yet"]];
+const autoCmp=(()=>{try{const c=new Intl.Collator(undefined,{sensitivity:"base",numeric:true});return (a,b)=>c.compare(String(a.title||""),String(b.title||""))}catch{return (a,b)=>String(a.title||"").localeCompare(String(b.title||""))}})();
+let homeThaw=false,autoChoiceCache=null;
+function autoOpts(){return (cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.autoShelves)||{}}
+function autoNeeded(){const a=autoOpts();if(AUTO_SHELVES.some(x=>a[x[0]]===true)||a.genre===true)return true;
+  return ((cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.collections)||[]).some(c=>c&&c.rule&&c.rule.kind)}
+function autoStatus(){const gs=(cfgInfo&&cfgInfo.config&&cfgInfo.config.games)||{};return g=>{const o=gs[g.id];return (o&&o.status)||""}}
+function autoShelf(id,name,sub,its,ctx){STYLE[id]=STYLE[id]||STYLE.home||STYLE.media;WORDMARKS[id]=[name,sub];
+  let sh=COLS.get(id);if(!sh){sh={id,kind:"home",col:true,name:"",games:[],items:[],hasEmulator:false};COLS.set(id,sh)}
+  sh.auto=true;sh.name=name;
+  if(sh===ctx.keep&&!homeThaw&&sh.items.length&&sh.items.every(g=>ctx.byId.get(String(g.id))===g))return sh;
+  if(!its.length)return null;sh.items=its;sh.games=its;return sh}
+function autoRuleGames(r,U){const v=String(r.value||"");
+  if(r.kind==="status"){const st=autoStatus();return U.filter(g=>st(g)===v).sort(autoCmp).slice(0,300)}
+  if(r.kind==="never")return U.filter(g=>{const h=histOf(g);return !(h&&h.count)}).sort(autoCmp).slice(0,300);
+  if(r.kind==="genre")return U.filter(g=>genresOf(g).includes(v)).sort(autoCmp).slice(0,300);
+  if(r.kind==="console")return U.filter(g=>{const s=allShelves[g._shelf];return !!s&&s.id===v}).sort(autoCmp).slice(0,300);
+  return []}
+function autoBuilt(U,ctx){const a=autoOpts(),out=[],st=autoStatus(),add=sh=>{if(sh)out.push(sh)},H=new Map();
+  for(const g of U){const h=histOf(g);if(h)H.set(g,h)}
+  const last=g=>(H.get(g)||{}).last||0,ms=g=>(H.get(g)||{}).ms||0,cnt=g=>(H.get(g)||{}).count||0;
+  for(const [k,name,sub] of AUTO_SHELVES){if(a[k]!==true)continue;let its=[];
+    if(k==="recent")its=U.filter(g=>cnt(g)&&last(g)).sort((x,y)=>last(y)-last(x)).slice(0,30);
+    else if(k==="most")its=U.filter(g=>ms(g)>0).sort((x,y)=>ms(y)-ms(x)||cnt(y)-cnt(x)).slice(0,30);
+    else if(k==="playing")its=U.filter(g=>st(g)==="playing").sort((x,y)=>last(y)-last(x)||autoCmp(x,y));
+    else if(k==="finished")its=U.filter(g=>st(g)==="finished").sort(autoCmp);
+    else if(k==="never")its=U.filter(g=>!cnt(g)).sort(autoCmp).slice(0,60);
+    add(autoShelf("auto-"+k,name,sub,its,ctx))}
+  // By genre: a shelf for each genre with 4 games or more, the 8 biggest, each A to Z (up to 100)
+  if(a.genre===true){const G=new Map();for(const g of U)for(const x of genresOf(g)){let l=G.get(x);if(!l)G.set(x,l=[]);l.push(g)}
+    const used=new Set();[...G].filter(e=>e[1].length>=4).sort((x,y)=>y[1].length-x[1].length||x[0].localeCompare(y[0])).slice(0,8).forEach(([n,l])=>{
+      let id="auto-genre-"+(n.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"x");while(used.has(id))id+="-";used.add(id);
+      add(autoShelf(id,n,"Genre",l.sort(autoCmp).slice(0,100),ctx))})}
+  return out}
+// Settings → My shelves: the genres and consoles your library has, for "Fill it automatically" (kept until the library changes)
+function autoChoices(){let n=0;for(const s of allShelves)n+=((s&&(s._base||s.items))||[]).length;
+  if(autoChoiceCache&&autoChoiceCache.a===allShelves&&autoChoiceCache.n===n)return autoChoiceCache.v;
+  const gen=new Map(),cons=[],seen=new Set();
+  for(const sh of allShelves){if(!sh||sh.kind==="home")continue;let k=0;
+    for(const g of (sh._base||sh.items||[])){if(!isGame(g))continue;k++;if(seen.has(g.id))continue;seen.add(g.id);for(const x of genresOf(g))gen.set(x,(gen.get(x)||0)+1)}
+    if(k)cons.push([sh.id,String(sh.name||sh.id),k])}
+  const v={genres:[...gen].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])),consoles:cons};autoChoiceCache={a:allShelves,n,v};return v}
+// Settings changed your shelves (or the automatic ones): made again, the one on screen too; you stay on it if it's still there
+function reHome(){if(!cfgInfo)return;const was=cur();homeThaw=true;try{buildHome()}finally{homeThaw=false}
+  // (beta.10) the shelf you were on is gone (buildHome keeps the index, so another shelf slid into it): show that shelf's own cases, from its first game
+  if(cur()!==was){closeDetails(true);sel=cur()?Math.max(0,cur().items.findIndex(isGame)):0;flipped=false;spin=0;spinT=0;cancelAnimationFrame(spinRaf);spinRaf=0;build();if(cur()){updateInfo();raShelfLoad();preloadModel()}tuneTo(cur());save();return}
+  renderTabs();if(cur()&&cur().col)build()}
+// a game's Status changed in Details: the Playing / Finished shelves (and shelves filled by Status) follow; the one on screen waits
+function autoStatusChanged(){if(!cfgInfo||sysBusy())return;const a=autoOpts();
+  if(!(a.playing===true||a.finished===true||((cfgInfo.config.ui.collections||[]).some(c=>c&&c.rule&&c.rule.kind==="status"))))return;
+  buildHome();renderTabs()}
 function homeLine(g){const h=HIST[g.id];const parts=[shelfFor(g).name];if(h&&h.count)parts.push("played "+fmtDay(h.last/1000));if(isFav(g))parts.push("♥ Favorite");return parts}
 async function toggleFav(){
   if((mode!=="browse"&&mode!=="details")||sysBusy())return; // the Home shelf appearing mid-switch would shift the shelves
@@ -310,8 +397,8 @@ function rumble(strong,weak,ms){try{if(attract||(cfgInfo&&cfgInfo.config.ui.rumb
 // window is hidden. ui.music: "calm" (default) / "lounge" / "chime" / "off"; ui.musicLevel 0-1. mmTrack / mmLevel: a
 // change from Settings before it's saved; mmWant: whether the shelf wants music right now
 let mmTrack=null,mmLevel=null,mmWant=false;
-const MM_TRACKS=["drift","night","glow","tide","dusk","aurora","pixel","zen"],MM_OLD={calm:"drift",lounge:"night",chime:"glow"}; // (1.77: ambient tracks; 1.75's names still find theirs)
-function mmPick(){const u=(cfgInfo&&cfgInfo.config.ui)||{},v0=mmTrack!=null?mmTrack:u.music,v=MM_OLD[v0]||v0;return v==="off"||v==="own"||MM_TRACKS.includes(v)?v:"drift"}
+const MM_TRACKS=["drift","night","glow","tide","dusk","aurora","pixel","zen"],MM_OLD={calm:"drift",lounge:"night",chime:"glow",own:"mine"}; /* ((T)rustyShelf: its own "Your music" is now beta.14's) */ // (1.77: ambient tracks; 1.75's names still find theirs)
+function mmPick(){const u=(cfgInfo&&cfgInfo.config.ui)||{},v0=mmTrack!=null?mmTrack:u.music,v=MM_OLD[v0]||v0;return v==="off"||MM_TRACKS.includes(v)||(v==="mine"&&!!api.musicList)?v:"drift"} /* (beta.14: "mine", Your music) */
 function mmVol(){const u=(cfgInfo&&cfgInfo.config.ui)||{},v=mmLevel!=null?mmLevel:u.musicLevel;return typeof v==="number"&&isFinite(v)?Math.max(0,Math.min(1,v)):.4}
 document.addEventListener("visibilitychange",()=>ambient(mmWant));
 // small clock in the top-right corner ("Fri 17 Oct  3:42 PM"), ticks on the minute
@@ -325,12 +412,15 @@ function clock(){clearTimeout(clockT);clockT=0;const el=$("clock");if(!el)return
 clock();
 // each shelf's musical key: semitones from the voice's root, plus a pentatonic colour (major by default; a softer minor/suspended one for the darker shelves)
 const KEYS={home:{key:0},all:{key:0},gc:{key:0},wii:{key:2},wiiu:{key:4,scale:[0,2,4,7,9]},sw:{key:-3,scale:[0,2,5,7,9]},sw2:{key:-1,scale:[0,2,5,7,9]},psp:{key:-5},ps3:{key:-6,scale:[0,2,4,7,9]},ps4:{key:-7,scale:[0,3,5,7,10]},ps5:{key:-8,scale:[0,2,4,7,9]},x360:{key:-2,scale:[0,3,5,7,10]},n3ds:{key:1,scale:[0,2,4,7,9]},ps2:{key:-9},pc:{key:-4},media:{key:3,scale:[0,2,5,7,9]}};
-function tuneTo(s){if(window.Sound)Sound.set(s&&KEYS[s.id]?KEYS[s.id]:{key:0})}
+function tuneTo(s){if(window.Sound)Sound.set(Object.assign({shelf:s&&s.id||""},s&&KEYS[s.id]?KEYS[s.id]:{key:0}))} /* (beta.14: shelf: a console can have its own sound, Settings › Sound) */
+// (beta.14) sound packs, real instruments and Your music: how Sound reads them, and the packs' details (again whenever they change)
+let sndPacksOn=false;
+function sndPacksInit(){if(sndPacksOn||!window.Sound||!api.soundPacks)return;sndPacksOn=true;
+  Sound.set({loaders:{packRead:(id,f)=>api.soundPackRead(id,f),instRead:api.instRead?(k,m)=>api.instRead(k,m):null,musicList:api.musicList?()=>api.musicList():null,musicRead:api.musicRead?f=>api.musicRead(f):null}});
+  const load=()=>Promise.all([api.soundPacks().catch(()=>[]),api.instStatus?api.instStatus().catch(()=>null):null]).then(([p,st])=>{qsSoundsSync(p);Sound.set({packs:p||[],realInsts:st&&st.got?st.insts:{}});ambient(mmWant)});
+  setTimeout(load,1500);if(api.onSoundPacks)api.onSoundPacks(()=>load())}
 function ambient(on){mmWant=!!on;if(!window.Sound)return;const m=mmPick(),lv=mmVol();
-  if(!on||!soundOn||m==="off"||lv<=0||document.hidden){Sound.ambientStop();if(window.UserMusic)UserMusic.stop();return}
-  // ((T)rustyShelf) "Your music": the audio files in the Music folder play instead of the built-in tracks
-  if(m==="own"&&window.UserMusic&&api.musicList){Sound.ambientStop();UserMusic.start({level:lv,master:cfgInfo&&cfgInfo.config.ui.volume!=null?cfgInfo.config.ui.volume:.7});return}
-  if(window.UserMusic)UserMusic.stop();Sound.ambientStart({track:m,level:lv})}
+  if(!on||!soundOn||m==="off"||lv<=0||document.hidden){Sound.ambientStop();return}Sound.ambientStart({track:m,level:lv})}
 const sfx={tick:(dir)=>play_("tick",{dir}),flip:()=>play_("flip"),sys:(dir)=>play_("shelf",{dir}),go:()=>play_("go"),back:()=>play_("back")};
 
 /* ---------- cover images ---------- */
@@ -375,7 +465,7 @@ function measure(){
   const uScale=(cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.boxScale)||1;
   const sScale=(cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.shelfScale&&cfgInfo.config.ui.shelfScale[s.id])||1;
   const bScale=uScale*sScale;
-  bh=(vw<760?Math.min(vh*.32,vw*.42/s.ratio):Math.min(vh*.4,vw*.22/s.ratio,fxOn?620:520))*bScale;
+  bh=(vw<760?(ANDROID&&vh>vw*1.4?Math.min(vh*.36,vw*.5/s.ratio):Math.min(vh*.32,vw*.42/s.ratio)):Math.min(vh*.4,vw*.22/s.ratio,fxOn?620:520))*bScale;
   const b=boxShape(s,(cur()||{}).id);
   bw=bh*s.ratio;bd=bh*b.depth;
   const a=app.style;a.setProperty("--bw",bw+"px");a.setProperty("--bh",bh+"px");a.setProperty("--bd",bd+"px");a.setProperty("--edge",(bh*b.edge)+"px");
@@ -417,7 +507,7 @@ function qsPrebuild(){if(qsPrebuild.done||!window.requestIdleCallback)return;qsP
   requestIdleCallback(()=>{try{if(qsEl||qm.open)return;qsBuild();if(cfgInfo)qsRender();qsEl.getBoundingClientRect()}catch{}},{timeout:4000})}
 function mount(s){
   const g=s.g,i=s.i,sh=st();const slot=document.createElement("div");slot.className="slot";
-  slot.innerHTML=`<div class="box"><div class="face f-front"><img alt="" draggable="false" decoding="async" crossorigin="anonymous"><div class="dim"></div><div class="glare"></div><div class="sheen"></div></div><div class="face f-back"></div>
+  slot.innerHTML=`<div class="box"><div class="face f-front"><div class="rim"></div><img alt="" draggable="false" decoding="async" crossorigin="anonymous"><div class="dim"></div><div class="glare"></div><div class="sheen"></div></div><div class="face f-back"></div>
       <div class="face f-left"><div class="spine-band"></div><div class="spine-title"></div></div><div class="face f-right spine2"><div class="spine-band"></div><div class="spine-title"></div></div><div class="face bev bev-fl"></div><div class="face bev bev-fr"></div><div class="face bev bev-bl"></div><div class="face bev bev-br"></div></div>`;
   const os=stOf(g);
   const gScale=(cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.gameScale&&cfgInfo.config.ui.gameScale[g.id])||1;
@@ -428,6 +518,7 @@ function mount(s){
       slot.style.setProperty("--case",os.caseColor);slot.style.setProperty("--case-side",os.caseSide);slot.style.setProperty("--spine-ink",os.spineInk);slot.style.setProperty("--paper",paperOf(os));
     }
   }
+  slot.classList.add("pk-"+packOf(os)); /* (beta.14) its material on the shelf (style.css): a matte card box, a jewel case's hinge, a keep case's sleeve lip */
   if(isFav(g))slot.classList.add("fav");
   if(g.installed===false)slot.classList.add("notinst"); // (an Epic game the account owns but isn't installed: greyed, Play offers to install it)
   if(g.romm&&g.romm.cloud)slot.classList.add("cloud"); /* (upstream beta.12) a RomM game not on this device yet: Play downloads it */
@@ -479,7 +570,10 @@ function mount(s){
       }
     });
   }
-  slot.addEventListener("click",()=>{if(dragMoved||(mode!=="browse"&&mode!=="details"))return; /* (beta.8: not under a note card, Sort, Achievements or Customize) */if(i===sel){flip()}else{setInput("pointer");go(i)}});
+  slot.addEventListener("click",()=>{if(dragMoved||(mode!=="browse"&&mode!=="details"))return; /* (beta.8: not under a note card, Sort, Achievements or Customize) */
+    /* (beta.12, Android) a double tap on the case you're on picks it up (Inspect); one tap still flips it, a moment later */
+    if(ANDROID&&i===sel&&mode==="browse"){const t=performance.now();if(t-(slotTap.at||0)<320&&slotTap.i===i){clearTimeout(slotTap.t);slotTap.at=0;const g=curGame();if(g&&g.kind==="rom")openInspect();else flip();return}slotTap.at=t;slotTap.i=i;clearTimeout(slotTap.t);slotTap.t=setTimeout(()=>{if(mode==="browse"&&sel===i)flip()},240);return}
+    if(i===sel){flip()}else{setInput("pointer");go(i)}});
   // keep DOM order = shelf order so stacking stays predictable
   const next=slots.slice(i+1).find(o=>o.el);track.insertBefore(slot,next?next.el:null);
   Object.assign(s,{glareFar:false,glareSide:0,el:slot,box:slot.firstElementChild,img:slot.querySelector(".f-front img"),glare:slot.querySelector(".glare"),back:slot.querySelector(".f-back"),drawn:false,backDrawn:false,fresh:true});
@@ -524,7 +618,7 @@ function place(s,i,win,inv){
   if(ANDROID)glareAndroid(s,ad,sg,x,ry);
   else if(ad<=3||!s.glareFar){s.glareFar=ad>3;s.glare.style.transform=`translateX(${((-ry/110-x/(bw*7))*83.25).toFixed(1)}%)`} // far cases keep theirs: saves ~25 transitions per move
   if(!s.drawn){s.drawn=true;queueCover(s,s.g,ad)}
-  if(d!==0)s.box.style.transform="";
+  if(d!==0){s.box.style.transform="";if(!ANDROID&&s.el.classList.contains("showback")){clearTimeout(s.el._sbT);s.el.classList.remove("showback")}}
 }
 // Android: build the missing invisible cases at the ends of the window, and take down the ones left far behind, one case
 // per task, nearest first, each after a frame has been drawn (rAF, then a task): never inside the step that moved the shelf
@@ -565,6 +659,13 @@ function drainCovers(){
 // uploads at once on the Thor: the "lag when the box art loads in".
 let launchCloud=false; /* (upstream beta.12) a RomM game downloading before it starts */
 const artQ=[];let artBusy=false;
+// a spine that arrived after the case was made: onto its sides as mount() puts it
+function spineOn(s,su){if(!s.el)return;const have=s.el.querySelectorAll(".spine-img");if(have.length)have.forEach(sp=>{if(sp.getAttribute("src")!==su)sp.src=su});
+  else s.el.querySelectorAll(".f-left,.f-right").forEach(face=>{const sp=new Image();sp.className="spine-img";sp.alt="";sp.draggable=false;sp.decoding="async";sp.src=su;sp.onerror=()=>sp.remove();face.appendChild(sp)})}
+// Android: as the covers below, decoded first and put on in a frame of its own, never while the shelf slides
+function spineSwap(s,su){const pre=new Image();pre.decoding="async";pre.src=su;
+  const put=()=>{if(window.BS_BUSY&&BS_BUSY()){setTimeout(put,300);return}requestAnimationFrame(()=>{if(s.el&&s.el.isConnected&&s.g&&s.g.art&&s.g.art.spine)spineOn(s,su)})};
+  pre.decode().catch(()=>{}).then(put)}
 function artSwapQueue(s){if(!artQ.includes(s))artQ.push(s);artSwapNext()}
 function artSwapNext(){
   if(artBusy||!artQ.length)return;
@@ -634,7 +735,20 @@ function spinSettle(){
   const k=Math.round(spinT/360)*360;spin-=k;spinT-=k; // keep both near zero, same frame of reference
   const side=norm===90||norm===270;spinEase();if(side)sfx.flip();return side; // tells a mouse drag the flip sound already played
 }
-function applyRotation(){const s=slots[sel];if(s){s.box.style.transform=`rotateY(${(flipped?180:0)+spin}deg)`;s.el.classList.toggle("flipped",flipped)}}
+/* (beta.14, the case flickered (its back drawn over its front) as Details opened) Details' small turn is part of this same
+   transform, not a separate CSS `rotate` on top of it: the two together made Chromium flatten the 3D case for a frame */
+function applyRotation(){const s=slots[sel];if(s){const a=(flipped?180:0)+spin;s.box.style.transform=`rotateY(${a+(!ANDROID&&mode==="details"?18:0)}deg)`; /* (!ANDROID: Details' DV2, which is defined further down) (test.13: 18°, was 9°: with the case left of centre, 9° left one side nearly edge-on and Chromium kept dropping and redrawing it, filmed frame by frame on an NVIDIA card: the "flickering spine" / blue rectangle; 18° keeps both sides clear) */s.el.classList.toggle("flipped",flipped);if(!ANDROID)showBack(s.el,a!==0)}}
+/* (test.11) a case's back is only drawn while the case is turned (details2.css .showback): the back art is made at the
+   first flip (ensureBack), so until then a PS2 / PS3 / PS4 / PS5 / Wii U back is a plain blue panel, and the frame the
+   browser drew the turning case flat it flashed as a long blue box beside the case. It goes again once the turn back to
+   the front has finished (the turn takes .75 s) */
+/* (test.15) Details always ends on one of two poses filmed steady on an NVIDIA card: the front turned 18°, or the back
+   (198°). A case left at an in-between angle with the stick settles to whichever of its front or back is nearer as Details
+   opens: any other final angle can leave a side, the front or the back nearly edge-on, which Chromium kept dropping and
+   redrawing (the Details flicker). (A fade on those faces instead, test.14, made it worse: opacity on a face of the 3D
+   case makes the whole case redraw.) */
+function dvPose(){const a=((((flipped?180:0)+spin)%360)+360)%360;flipped=a>90&&a<270;if(flipped)ensureBack();spin=0;spinT=0;cancelAnimationFrame(spinRaf);spinRaf=0;const b=slots[sel];if(b)b.box.classList.remove("free")}
+function showBack(el,on){clearTimeout(el._sbT);if(on){el.classList.add("showback");return}if(el.classList.contains("showback"))el._sbT=setTimeout(()=>el.classList.remove("showback"),800)}
 let landT;
 function landSel(){
   clearTimeout(landT);if(landSel.prev&&landSel.prev.el)landSel.prev.el.classList.remove("landed");landSel.prev=slots[sel];const s=slots[sel];if(!s)return;
@@ -712,15 +826,52 @@ const THEMES={
 };
 // older themes from before 1.28 map onto the current five
 const THEME_ALIAS={sunset:"spectrum",gallery:"midnight",synthwave:"arcade"};
+Object.assign(THEME_ALIAS,window.BS_THEME_RETIRED||{}); /* (beta.14) themes taken out (themes-extra.js): Pocket → Forest, Walnut → Midnight */
 // ten more themes (themes-extra.js: console-inspired, moody, animated retro), on Android since 0.3.5 and Windows since 1.75
 const XTHEMES=Array.isArray(window.BS_EXTRA_THEMES)?BS_EXTRA_THEMES.filter(t=>t&&t.id&&!THEMES[t.id]&&typeof t.tint==="function"):[];
-for(const t of XTHEMES)THEMES[t.id]={name:t.name,halo:typeof t.halo==="function"?t.halo:sh=>sh,tint:t.tint};
+for(const t of XTHEMES)THEMES[t.id]={name:t.name,halo:typeof t.halo==="function"?t.halo:sh=>sh,tint:t.tint,cssFx:!!t.css};
+/* (beta.14) the themes that move on #themeFx's CSS layers (Nebula, Abyss, Ember, Dusk) hold them still while the shelf
+   slides (BS_BUSY: 1.5 s after the last step), then carry on; one class on that one element, only for those themes */
+/* (beta.14: a custom theme's moving picture and its video hold too: the backdrop layers' own class, and the video paused) */
+/* (beta.14) Settings → Look → Keep themes moving while you scroll: no hold while the shelf slides; never with Reduce motion
+   (and nothing moves at Handheld / Low anyway). Not chosen yet: on for Windows, off on Android and Linux until tried there */
+const fxKeepDef=()=>!ANDROID&&!!(window.bsPlatform&&bsPlatform.os==="windows");
+const fxKeepOn=()=>{const v=cfgInfo&&cfgInfo.config.ui.themeKeepMoving;return typeof v==="boolean"?v:fxKeepDef()};
+const fxKeep=()=>!!cfgInfo&&fxKeepOn()&&!document.body.classList.contains("reduce-motion");
+window.BS_FX_KEEP=fxKeep; /* (themefx.js: the canvas showpieces' hold) */
+function fxHold(){if(!fxOn&&!fxHold.on)return; /* (Handheld / Low: nothing moves to hold) */if(fxKeep()&&!fxHold.on)return;const t=THEMES[themeId()];if(!t||!t.cssFx)return;const f=document.getElementById("themeFx");if(!f)return;
+  if(!fxHold.on){fxHold.on=true;f.classList.add("hold");if(t.custom){$("bgA").classList.add("hold");$("bgB").classList.add("hold");customVideoRun()}}
+  clearTimeout(fxHold.t);fxHold.t=setTimeout(()=>{fxHold.on=false;f.classList.remove("hold");$("bgA").classList.remove("hold");$("bgB").classList.remove("hold");customVideoRun()},1500)}
 const songHue=sh=>{try{const s=window.Sound&&Sound.theme==="melody"&&Sound.song();return s?s.hue:sh}catch{return sh}};
 const themeOf=()=>THEMES[themeId()]||THEMES.spectrum;let themeOverride=null;
-const themeId=()=>{const t=themeOverride||(cfgInfo&&cfgInfo.config.ui.theme)||"spectrum";return THEMES[t]?t:(THEME_ALIAS[t]||"spectrum")};
+/* (beta.14) a custom theme made for the evenings (Make a theme → When: Evenings) shows from 19:00 to 6:00; in the day the
+   theme you had before it (ui.themeDay), or Spectrum. A preview (themeOverride) always shows the theme itself */
+const themeId=()=>{const t=themeOverride||(cfgInfo&&cfgInfo.config.ui.theme)||"spectrum";if(!THEMES[t])return THEME_ALIAS[t]||"spectrum";
+  const c=!themeOverride&&THEMES[t].custom;if(c&&c.when==="evening"&&!eveningNow()){const d=cfgInfo&&cfgInfo.config.ui.themeDay;return d&&THEMES[d]&&!(THEMES[d].custom&&THEMES[d].custom.when==="evening")?d:"spectrum"}return t};
+function eveningNow(){const n=performance.now();if(!(n-(eveningNow.at||0)<60e3)||eveningNow.v==null){eveningNow.at=n;const h=new Date().getHours();eveningNow.v=h>=19||h<6}return eveningNow.v}
 // the body's theme classes: theme-<id>, plus (custom themes) theme-custom, custom-blur and the floor glow
 function themeCls(){const id=themeId(),c=(THEMES[id]||{}).custom||null;Object.keys(THEMES).forEach(k=>document.body.classList.toggle("theme-"+k,k===id));
-  document.body.classList.toggle("theme-custom",!!c);document.body.classList.toggle("custom-blur",!!(c&&c.blur));if(c)document.body.style.setProperty("--custom-glow",String(c.glow!=null?c.glow:.35));else document.body.style.removeProperty("--custom-glow")}
+  document.body.classList.toggle("theme-custom",!!c);document.body.classList.toggle("custom-blur",!!(c&&(c.soften>0||c.blur)));if(c)document.body.style.setProperty("--custom-glow",String(c.glow!=null?c.glow:.35));else document.body.style.removeProperty("--custom-glow");
+  customCls(c)}
+/* (beta.14) Make a theme's extras on the shelf: how soft the picture is, its slow movement, particles, scanlines, the
+   floor, and a video loop (themes-extra.css). All CSS layers, held while the shelf slides (fxHold) and still at Handheld / Low */
+function customCls(c){const B=document.body.classList,o=c||{};
+  if(c&&o.soften>0)document.body.style.setProperty("--custom-soften",o.soften+"px");else document.body.style.removeProperty("--custom-soften");
+  B.toggle("custom-motion-drift",o.motion==="drift");B.toggle("custom-motion-zoom",o.motion==="zoom");
+  ["dust","stars","snow","sparks"].forEach(k=>B.toggle("custom-px-"+k,o.particles===k));B.toggle("custom-scan",!!o.scanlines);B.toggle("custom-fx",!!(c&&((o.particles&&o.particles!=="none")||o.scanlines)));
+  B.toggle("custom-floor-mirror",o.floor==="mirror");B.toggle("custom-floor-none",o.floor==="none");customVideo(c)}
+function customShade(t){const sh=Math.max(0,Math.min(.9,+t.shade||0)),vg=+t.vignette>0?`radial-gradient(ellipse at 50% 50%,transparent ${Math.round(70-t.vignette*40)}%,rgba(0,0,0,${(t.vignette*.85).toFixed(2)})),`:"";
+  return `${vg}linear-gradient(180deg,rgba(0,0,0,${Math.min(.95,sh+.15).toFixed(2)}),rgba(0,0,0,${(sh*.5).toFixed(2)}) 35%,rgba(0,0,0,${(sh*.6).toFixed(2)}) 60%,rgba(0,0,0,${Math.min(.95,sh+.3).toFixed(2)}))`}
+function customVideo(c){let v=$("bgVideo");
+  if(!c||!c.video){if(v){const vd=v.querySelector("video");try{vd.pause();vd.removeAttribute("src");vd.load()}catch{}v.remove()}return}
+  if(!v){v=document.createElement("div");v.id="bgVideo";v.className="bg-video";v.setAttribute("aria-hidden","true");v.innerHTML='<video muted loop playsinline preload="auto"></video><b></b>';$("bgB").after(v)}
+  const vd=v.querySelector("video");vd.muted=true;if(vd.dataset.src!==c.video){vd.dataset.src=c.video;vd.src=c.video}
+  vd.style.objectPosition=c.focus==="top"?"50% 0":c.focus==="bottom"?"50% 100%":"50% 50%";v.querySelector("b").style.background=customShade(c);customVideoRun()}
+// the video plays only while it's seen and wanted: not at Handheld / Low or with Reduce motion, not while the shelf slides,
+// nor with (T)rustyShelf in the background (a game running)
+function customVideoRun(){const v=$("bgVideo"),vd=v&&v.querySelector("video");if(!vd)return;const B=document.body.classList;
+  if(B.contains("fx")&&!B.contains("reduce-motion")&&!document.hidden&&!B.contains("idle-bg")&&!fxHold.on){const p=vd.play();if(p&&p.catch)p.catch(()=>{})}else vd.pause()}
+addEventListener("focus",()=>setTimeout(customVideoRun,0));addEventListener("blur",()=>setTimeout(customVideoRun,0));document.addEventListener("visibilitychange",customVideoRun);
 function applyTheme(){themeCls();fxTheme();updateBg();landSel()}
 // (1.76, Windows) custom themes: pictures the user puts in "Custom themes\<name>\" (main/customthemes.js). Each becomes a
 // theme like the built-in ones: a tile, a halo from its accent colour, and a backdrop of its picture (or the picture for
@@ -735,18 +886,21 @@ function setCustomThemes(list){
   for(const t of CUSTOM){document.body.classList.remove("theme-"+t.id);delete THEMES[t.id]} // (its class first: themeCls only knows the themes in the new list)
   if(typeof QM_THEMES!=="undefined")for(let i=QM_THEMES.length-1;i>=0;i--)if(/^custom-/.test(QM_THEMES[i][0]))QM_THEMES.splice(i,1);
   CUSTOM=(Array.isArray(list)?list:[]).filter(t=>t&&/^custom-[a-z0-9-]{1,48}$/.test(t.id)&&typeof t.bg==="string"&&!THEMES[t.id]).slice(0,60);
-  for(const t of CUSTOM){const hue=hexHue(t.accent),sh=Math.max(0,Math.min(.9,+t.shade||0));
-    THEMES[t.id]={name:String(t.name||"Custom").slice(0,40),custom:t,halo:()=>hue,
-      tint:()=>{const s=cur(),u=(s&&t.sys&&t.sys[s.id])||t.bg;return `linear-gradient(180deg,rgba(0,0,0,${Math.min(.95,sh+.15).toFixed(2)}),rgba(0,0,0,${(sh*.5).toFixed(2)}) 35%,rgba(0,0,0,${(sh*.6).toFixed(2)}) 60%,rgba(0,0,0,${Math.min(.95,sh+.3).toFixed(2)})),${cssUrl(u)} center/cover no-repeat,#0b0c14`}};
+  for(const t of CUSTOM){const hue=hexHue(t.accent);
+    /* (beta.14) the shade with Make a theme's edges (vignette), its focus point, a night picture after 19:00, and only on
+       the shelves it was made for (the others show Spectrum's wash) */
+    THEMES[t.id]={name:String(t.name||"Custom").slice(0,40),custom:t,halo:()=>hue,cssFx:(t.motion&&t.motion!=="none")||(t.particles&&t.particles!=="none")||!!t.video,
+      tint:()=>{const s=cur();if(Array.isArray(t.shelves)&&t.shelves.length&&!(s&&t.shelves.includes(s.id))){const g=curGame()||{hue:220};return THEMES.spectrum.tint(shelfHue(g),g)}
+        const u=(s&&t.sys&&t.sys[s.id])||(t.night&&eveningNow()?t.night:t.bg),pos=t.focus==="top"?"center top":t.focus==="bottom"?"center bottom":"center";return `${customShade(t)},${cssUrl(u)} ${pos}/cover no-repeat,#0b0c14`}};
     if(typeof QM_THEMES!=="undefined")QM_THEMES.push([t.id,THEMES[t.id].name]);
-    t._im=[t.bg,...Object.values(t.sys||{})].map(u=>{const im=new Image();im.decoding="async";im.src=u;if(im.decode)im.decode().catch(()=>{});return im})}
+    t._im=[t.bg,...(t.night?[t.night]:[]),...Object.values(t.sys||{})].map(u=>{const im=new Image();im.decoding="async";im.src=u;if(im.decode)im.decode().catch(()=>{});return im})}
   window.BS_CUSTOM_THEMES=CUSTOM.map(t=>({id:t.id,name:THEMES[t.id].name,bg:t.bg,accent:t.accent}));
   try{window.dispatchEvent(new CustomEvent("bs-custom-themes"))}catch{}
   fxTheme.t=null;applyTheme()}
 async function loadCustomThemes(){if(!api.customThemes)return;try{setCustomThemes(await api.customThemes())}catch(e){console.warn("custom themes",e)}}
 // the theme's moving layer follows the shelf's colour to the nearest degree, and is only told when that changes: at Low
 // (a still picture) every call redrew the whole screen-sized canvas, once per move
-function fxTheme(){if(!window.ThemeFx)return;const g=curGame(),t=themeId(),h=g?Math.round(shelfHue(g)):220;if(t===fxTheme.t&&h===fxTheme.h)return;fxTheme.t=t;fxTheme.h=h;ThemeFx.set(t,{hue:h})}
+function fxTheme(){if(!window.ThemeFx)return;const g=curGame(),t=themeId(),h=g?Math.round(shelfHue(g)):220;if(t===fxTheme.t&&h===fxTheme.h)return;if(fxTheme.t&&t!==fxTheme.t&&!document.body.classList.contains("theme-"+t))themeCls(); /* (beta.14) an evenings-only theme came or went with the hour */fxTheme.t=t;fxTheme.h=h;ThemeFx.set(t,{hue:h})}
 // (1.76: the Background setting became the Artwork and Blur themes; bgOverride / setBackground are kept as no-ops for callers)
 const bgMode=()=>themeId()==="artwork"?"art":"blur";let bgOverride=null;
 // the backdrop layer that fades out is hidden once its fade is over. On Android that's a class taken off by a timer
@@ -887,7 +1041,8 @@ function renderTabs(){
 // moving along the shelf: idle-time jobs (perf.js) hold off until everything has settled (the slide is .55 s, the
 // backdrop's cross-fade ends ~.9 s after the last move) and you've paused a moment
 let shelfMovedAt=-1e9;window.BS_BUSY=()=>performance.now()-shelfMovedAt<1500;window.BS_SLIDING=()=>performance.now()-shelfMovedAt<650; // (upstream beta.12) just the slide itself and a frame or two (Find a game waits it out)
-function go(i){const n=slots.length;i=Math.max(0,Math.min(n-1,i));if(i===sel)return false;shelfMovedAt=performance.now();const dir=i>sel?1:-1;const prev=slots[sel];if(prev)prev.box.classList.remove("free");sel=i;flipped=false;spin=0;spinT=0;cancelAnimationFrame(spinRaf);spinRaf=0;layout();sfx.tick(dir);if(ANDROID){clearTimeout(go.saveT);go.saveT=setTimeout(save,700)}else save();return true} /* Android: the place is written once you stop, not on every step of a held stick */
+window.BS_SLIDING=()=>performance.now()-shelfMovedAt<650; // (beta.12) just the slide itself (.55 s) and a frame or two: what the moving backdrop waits out on Android and Linux
+function go(i){const n=slots.length;i=Math.max(0,Math.min(n-1,i));if(i===sel)return false;shelfMovedAt=performance.now();fxHold();const dir=i>sel?1:-1;const prev=slots[sel];if(prev)prev.box.classList.remove("free");sel=i;flipped=false;spin=0;spinT=0;cancelAnimationFrame(spinRaf);spinRaf=0;layout();sfx.tick(dir);if(ANDROID){clearTimeout(go.saveT);go.saveT=setTimeout(save,700)}else save();return true} /* Android: the place is written once you stop, not on every step of a held stick */
 if(ANDROID)addEventListener("visibilitychange",()=>{if(document.hidden&&go.saveT){clearTimeout(go.saveT);go.saveT=0;save()}}); // a game launched straight after a step: written as (T)rustyShelf goes to the back
 const move=d=>{if(mode!=="browse"&&mode!=="details")return;if(!go(sel+d)&&d)bump(d)};
 function bump(d){const s=slots[sel];if(!s)return;s.box.style.transform=`translateX(${d*10}px) rotateY(${(flipped?180:0)+spin}deg)`;setTimeout(applyRotation,120)} /* +spin: a box turned to its spine stays turned during the nudge */
@@ -962,7 +1117,7 @@ function setSystem(i){
     const t=pendingSys>=0&&shelves[pendingSys]===target?pendingSys:shelves.indexOf(target);pendingSys=-1;
     try{
       if(t<0||(mode!=="browse"&&mode!=="details")){renderTabs();brandIn(dir);return}
-      sysIdx=t;shelfMovedAt=performance.now();sel=Math.max(0,shelves[t].items.findIndex(isGame));flipped=false;spin=0;spinT=0;cancelAnimationFrame(spinRaf);spinRaf=0;build();brandIn(dir);save();preloadModel();raShelfLoad();tuneTo(cur());ambient(true);rumble(0,.25,60);
+      sysIdx=t;shelfMovedAt=performance.now();fxHold();sel=Math.max(0,shelves[t].items.findIndex(isGame));flipped=false;spin=0;spinT=0;cancelAnimationFrame(spinRaf);spinRaf=0;build();brandIn(dir);save();preloadModel();raShelfLoad();tuneTo(cur());ambient(true);rumble(0,.25,60);
       await coversReady(260);
     }catch(e){console.warn("shelf switch",e)}
     finally{if(gen===swapGen&&pendingSys<0)requestAnimationFrame(()=>track.classList.remove("swap"))} // never leave the shelf invisible
@@ -988,7 +1143,7 @@ function infoRows(g){
   const s=shelfFor(g);
   if(g.kind==="emulator")return [["Emulator",s.emulatorName],["Program",s.emulator||"Not set"]];
   if(g.kind==="setup")return [["Games found","None yet"],["Fix it in","Settings → "+s.name]];
-  if(g.kind==="random")return [...(g.pick?[["Picked",g.pick.game.title],["Shelf",(g.pick.sh||shelves[g.pick.shelf]).name]]:[]),["Picks from",shuffleAll()?"Every shelf":"This shelf"],["Change","Settings → Shelf"]];
+  if(g.kind==="random")return [...(g.pick?[["Picked",g.pick.game.title],["Shelf",(g.pick.sh||shelves[g.pick.shelf]).name]]:[]),["Picks from",shuffleAll()?"Every shelf":"This shelf"],["Change or turn off","Settings → Shelf → Surprise me"]];
   if(g.kind==="app")return [["Type","Streaming app"],["Program",g.path],["Returns","When you close the app"]];
   // (supalii's fork) a game added by hand: where it comes from, the shelf it was put on, its program and launch options
   if(g.kind==="steam"&&g.exe&&!(g.info&&(g.info.dev||g.info.release||g.info.year)))return [["Source",PC_SRC[g.source]||"Custom"],...(g.platform?[["Shelf",g.platform==="pc"?"PC":s.name]]:[]),["Program",g.exe],...(g.args?[["Launch options",g.args]]:[]),["Playtime",g.minutes?`${(g.minutes/60).toFixed(1)} hours`:"Not played yet"]];
@@ -1045,6 +1200,8 @@ function fillDetails(){
   $("dTrailer").hidden=!(g.kind==="rom"&&i.video);
   // (beta.7) Media: says when there's nothing there yet (a preview found later fills it); the tab is marked when there's something
   {const has=!!shots.length||!$("dTrailer").hidden;$("dNoMedia").hidden=has;$("dTabMedia").classList.toggle("has",has)}
+  dShotsMore(g,s,shots); // (beta.14) fewer than 6 screenshots: more are asked for, once per game per run
+  dInfoMore(g,s); // (beta.14) IGDB connected and LaunchBox's info has gaps: IGDB's fills them, once per game per run
   const grid=$("dGrid");grid.innerHTML="";
   /* (beta.12, Windows) the museum placard: every fact, the platform first (the file is in Your copy) */
   const skip=new Set(g.kind==="rom"?(DV2?["File"]:["Released","Genre","Players","Rating","Community score","Format","File"]):[]);
@@ -1075,19 +1232,43 @@ function fillDetails(){
   paintWinBtn(g); // (Details → Window: a PC game the shelf starts itself)
   paintInstBtn(g); // (Details → Installation: an Epic game)
   paintArtMatchBtn(g); // (Details → Art match: a console game)
+  {const b=$("dAddTo");if(b)b.hidden=!addCan(g);if(b&&!b.hidden){const c=$("dCols");if(c)c.hidden=true}} /* (beta.14) Add to… (Windows / Linux, not in Kid mode); it covers My shelves, so the older My shelves button steps aside */
   {const b=$("dChooseManual");if(b){b.hidden=!(g.kind==="rom"&&api.manualStudio&&g.file);b.textContent=hasManual(g)?"Choose manual…":"Find a manual…";b.title=!hasManual(g)&&g.manualMiss?`(T)rustyShelf looked online on ${new Date(g.manualMiss).toLocaleDateString()} and found no manual for this game. Search or add one here.`:""}}
   {const b=$("dGameEmu");if(b){const own=g.kind==="rom"?gameEmu(g):"";b.hidden=!(g.kind==="rom"&&api.gameEmulator);b.textContent=own?(emuLabel(own).length>16?emuLabel(own).slice(0,15)+"…":emuLabel(own)):"Emulator";b.title=own?`Runs in ${own} (just this game). Press to change.`:`Runs in the shelf's ${s.emulatorName||"emulator"}. Press to pick a different build for just this game.`;b.classList.toggle("own",!!own)}}
   {const b1=$("dMoveEarlier"),b2=$("dMoveLater");if(b1&&b2){const ok=cur()&&cur().kind!=="home"&&isGame(g);b1.hidden=!ok;b2.hidden=!ok;}}
   {const bs=$("dBoxSize");if(bs){const ok=isGame(g);bs.hidden=!ok;if(ok){const sc=(cfgInfo&&cfgInfo.config.ui.gameScale&&cfgInfo.config.ui.gameScale[g.id])||1;bs.textContent=`Box size: ${Math.round(sc*100)}%`}}}
-  if(DV2)dvFill(g); // (upstream beta.12) the sections only the Windows Details has: Your play, Status, Favourite, Your copy, the placard
+  if(DV2)dvFill(g); // (beta.12) the sections only the Windows Details has: Your play, Status, Favourite, Your copy, the placard
   renderHints(); // Y's prompt follows this game's trailer / achievements row (updateInfo drew the bar before this fill)
   pvSchedule(); // (beta.7) its video preview, after a rest
 }
+// (beta.14) more screenshots (main/moreshots.js, Windows and Linux): a console game with fewer than 6 asks main once per run;
+// main answers from what it saved before or fetches the missing ones (ScreenScraper with the account, libretro's snap and
+// title screen, IGDB with keys). The new ones join the end of the strip, so the ones on screen never move; they land only
+// while this game is still in Details, and never while the shelf slides.
+var SHOTS_ASKED=new Set(); // (var: a refill on start-up can come before this line)
+function dShotsMore(g,s,shots){if(!SHOTS_ASKED||ANDROID||!g||g.kind!=="rom"||!api.moreShots||!s||!g.file||shots.length>=6)return;const k=s.id+"|"+g.file;if(SHOTS_ASKED.has(k))return;SHOTS_ASKED.add(k);
+  api.moreShots({systemId:s.id,file:g.file,title:g.title,shots}).then(r=>{const list=Array.isArray(r)?r.filter(u=>typeof u==="string"&&u):[];const now=(g.info&&g.info.shots)||[];if(list.length<=now.length)return;
+    if(g.info)g.info.shots=list;else g.info={shots:list};const land=()=>{if(window.BS_BUSY&&BS_BUSY())return void setTimeout(land,300);if((mode==="details"||mode==="shot")&&curGame()===g)dShotsAdd(g)};land()}).catch(()=>{SHOTS_ASKED.delete(k)})}
+// (beta.14) IGDB's game info (main/igdb.js, Windows and Linux, only with the keys): a console game missing a description,
+// genres, developer or release date asks main once per run; what comes back only fills gaps (LaunchBox's values stay), and
+// Details is filled again if this game is still in it (never while the shelf slides)
+function igdbOn(){const k=cfgInfo&&cfgInfo.config&&cfgInfo.config.keys;return !!(k&&String(k.igdbId||"").trim()&&String(k.igdbSecret||"").trim())}
+var INFO_ASKED=new Set(); // (var: a refill on start-up can come before this line)
+function dInfoMore(g,s){if(!INFO_ASKED||ANDROID||!g||g.kind!=="rom"||!api.moreInfo||!s||!g.file||!igdbOn())return;const i0=g.info||{},no=v=>v==null||v==="";
+  if(!no(i0.overview)&&!no(i0.genres)&&!no(i0.dev)&&!(no(i0.release)&&no(i0.year)))return;const k=s.id+"|"+g.file;if(INFO_ASKED.has(k))return;INFO_ASKED.add(k);
+  api.moreInfo({systemId:s.id,file:g.file,title:g.title}).then(x=>{if(!x||typeof x!=="object")return;const i=g.info||{},add={};
+    for(const f of ["overview","genres","dev","pub","rating","series"])if(!no(x[f])&&no(i[f]))add[f]=x[f];
+    if(x.release&&no(i.release)&&(no(i.year)||String(i.year).slice(0,4)===String(x.year)))add.release=x.release;if(x.year&&no(i.year)&&no(i.release))add.year=x.year;
+    if(!Object.keys(add).length)return;g.info=Object.assign({},i,add);
+    const land=()=>{if(window.BS_BUSY&&BS_BUSY())return void setTimeout(land,300);if(mode==="details"&&curGame()===g)fillDetails()};land()}).catch(()=>{INFO_ASKED.delete(k)})}
+function dShotsAdd(g){const sh=(g.info&&g.info.shots)||[],ds=$("dShots"),n0=ds.children.length;if(sh.length<=n0)return;
+  for(let k=n0;k<sh.length;k++){const d=document.createElement("button");d.type="button";d.className="d-shot"+(k===0?" on":"");const im=document.createElement("img");im.loading="lazy";im.decoding="async";im.alt="";im.src=sh[k];d.append(im);d.addEventListener("click",()=>{if(mode==="details")openShotView(k);else showShot(k)});ds.append(d)}
+  ds.hidden=false;$("dCover").closest(".d-hero").classList.add("shot");if(!n0)heroBgSoon(sh[0],g);$("dNoMedia").hidden=true;$("dTabMedia").classList.add("has");{const h=$("dvShotsH");if(h)h.hidden=false}{const q=$("dvIgdb");if(q&&sh.length>=6)q.hidden=true}}
 function openDetails(){if(mode!=="browse"||!curGame()||emptyShelf())return;uiCrumb("Details: "+curGame().title);
   // (beta.7) the shelf's own preview already playing for this game carries straight on behind Details (no restart)
   {const g=curGame(),k=String(g.id!=null?g.id:g.title);if(PV&&PV.bkey===k&&app.classList.contains("pv-on")){const v=$("pvBack");clearTimeout(PV.bt);PV.bkey="";PV.key=k;PV.r={type:"file",url:v.currentSrc||v.src};app.classList.add("pv-det")}}
   PV.openAt=performance.now(); // (beta.9: opening Details looks for the trailer at once; the rest delay is for moving between games in it)
-  mode="details";fillDetails();
+  mode="details";fillDetails();if(DV2){dvPose();applyRotation()} /* (beta.14: Details' small turn of the case) */
   // (the shelf's own preview carries on in Overview's box, from where it was, with this game's fan art behind the case)
   if(!ANDROID&&PV.key&&PV.r&&dTabNow()===MEDIA_TAB){const t0=$("pvBack").currentTime||0,dv=$("dVideo"),k0=PV.key;pvBoxStart(k0);dArtOn(curGame(),k0);const u0=dv.getAttribute("src");
     if(t0>0&&u0)dv.addEventListener("loadedmetadata",()=>{try{if(PV.key===k0&&dv.getAttribute("src")===u0&&t0<dv.duration-.5)dv.currentTime=t0}catch{}},{once:true})} /* (only for that same video: not a later game's) */$("details").scrollTop=0;app.classList.add("details-open");$("details").setAttribute("aria-hidden","false");play_("panel");padSet($("details"),$("dPlay"));renderHints()}
@@ -1100,7 +1281,7 @@ function openDetails(){if(mode!=="browse"||!curGame()||emptyShelf())return;uiCru
 var PV={t:0,key:"",yt:"",st:0,bt:0,bkey:""}; // (var: renderHints / updateInfo can run before this line on start-up)
 const pvUi=k=>cfgInfo&&cfgInfo.config&&cfgInfo.config.ui?cfgInfo.config.ui[k]:undefined;
 const pvMode=()=>pvUi("previews")||"off";
-const pvDelay=()=>Math.max(.5,+pvUi("previewDelay")||1.5)*1000;
+const pvDelay=()=>Math.max(.5,+pvUi("previewDelay")||5)*1000;
 const pvCan=g=>!!(g&&api.previewFind&&(g.kind==="rom"||g.kind==="steam"));
 const pvReq=g=>({systemId:g.kind==="rom"?(shelfFor(g)||{}).id:null,file:g.kind==="rom"?g.file:null,title:g.fileTitle||g.title,id:g.id,youtube:g.info&&g.info.video||null});
 function pvAsk(g){pvNear(g);return api.previewFind(pvReq(g)).catch(()=>null)}
@@ -1154,14 +1335,15 @@ function boxAudio(){if(!BOX.a){const a=document.createElement("audio");a.id="dAu
 function boxApplyVol(){const v=$("dVideo"),vol=boxVol();if(BOX.a)BOX.a.volume=vol;if(BOX.own&&v)v.volume=vol}
 function dvSndPaint(){const d=$("details"),s=d&&d.querySelector(".dv-snd");if(!s||!DV2)return;const on=BOX.on&&!BOX.busy,vol=boxVol();
   s.classList.toggle("on",on);s.classList.toggle("busy",BOX.busy);const b=s.querySelector(".dv-vbar i");if(b)b.style.transform=`scaleX(${on?vol:0})`;
+  const kn=s.querySelector(".dv-vbar b");if(kn)kn.style.left=`${(on?vol:0)*100}%`; /* (beta.14) the bar's knob */
   const bar=s.querySelector(".dv-vbar");if(bar)bar.setAttribute("aria-valuenow",String(Math.round((on?vol:0)*100)));
-  const k=s.querySelector(".dv-vk"),st=glyphStyle(),kt=st==="ps"?"L2 R2":st==="nintendo"?"ZL ZR":"LT RT";if(k&&k.textContent!==kt)k.textContent=kt;
+  const k=s.querySelector(".dv-vk"),kt=Math.round((on?vol:0)*100)+"%";if(k&&k.textContent!==kt)k.textContent=kt; /* (beta.14: the level itself; ← → / LT RT are said on the box) */
   const l=document.getElementById("dvTrL");if(l)l.textContent=BOX.busy?"Getting the sound…":BOX.on?"Mute":"Turn sound on";
   const tr=$("dTrailer");if(tr){tr.setAttribute("aria-label",BOX.on?"Mute the trailer":"Turn the trailer's sound on");tr.title=(BOX.on?"Mute":"Sound on")+" (LT / RT: volume · Y: full screen)"}}
 function boxSoundOff(){BOX.on=false;BOX.busy=false;BOX.gen++;const v=$("dVideo");if(v)v.muted=true;if(BOX.a)BOX.a.pause();BOX.own=false;dvSndPaint()}
 async function boxSoundOn(){const v=$("dVideo"),src=v&&v.getAttribute("src");if(!src){BOX.on=true;BOX.busy=false;dvSndPaint();return} /* (beta.12: asked before the clip is in: on, and the clip's loadeddata fetches its sound) */
-  const my=++BOX.gen;BOX.on=true;BOX.busy=true;dvSndPaint();
-  let r=null;try{r=api.previewClipAudio?await api.previewClipAudio(src):{clip:false}}catch{r={clip:true,url:null}} /* (a failed ask: "couldn't get the sound", not a silent unmute) */
+  const my=++BOX.gen,ready=BOX.pre&&BOX.pre.src===src&&BOX.pre.r;BOX.on=true;BOX.busy=!ready;dvSndPaint(); /* (beta.14: already fetched while the clip played muted: no wait) */
+  let r=null;try{r=api.previewClipAudio?await api.previewClipAudio(src):{clip:false}}catch{r=ready||{clip:true,url:null}} /* (a failed ask: "couldn't get the sound", not a silent unmute; fetched ahead, main answers from what it has at once and the file is already loaded here) */
   if(my!==BOX.gen)return; /* (turned off, or asked again, meanwhile) */
   if(v.getAttribute("src")!==src){BOX.busy=false;dvSndPaint();return} /* (another clip, or none: still on, the next clip's loadeddata asks for its own sound) */
   BOX.busy=false;
@@ -1173,31 +1355,39 @@ async function boxSoundOn(){const v=$("dVideo"),src=v&&v.getAttribute("src");if(
 function boxSync(){const v=$("dVideo");if(!v||v._boxSync)return;v._boxSync=true;
   const a=()=>BOX.on&&!BOX.own&&BOX.a&&BOX.a.getAttribute("src")?BOX.a:null;
   v.addEventListener("play",()=>{if(mode==="shot"){v.pause();PV.held={k:PV.key,bk:PV.bkey,L:[v]};return} /* (it came in under the screenshot viewer: it starts when you're back) */
-    const x=a();if(x){try{x.currentTime=v.currentTime}catch{}x.play().catch(()=>{})}});
+    const x=a();if(x){try{x.currentTime=v.currentTime}catch{}x.play().catch(()=>{})}else if(!BOX.on)boxSoundAhead()}); /* (beta.14: a clip carried over from the shelf's preview never fires loadeddata here: its sound is fetched ahead as it plays) */
   v.addEventListener("pause",()=>{const x=a();if(x)x.pause()});
   v.addEventListener("timeupdate",()=>{const x=a();if(x&&x.readyState>=2&&Math.abs(x.currentTime-v.currentTime)>.3){try{x.currentTime=v.currentTime}catch{}}});
   v.addEventListener("emptied",()=>{if(BOX.a)BOX.a.pause()});
-  v.addEventListener("loadeddata",()=>{if(BOX.on||(BOX.user==null&&pvUi("previewSound")))boxSoundOn()})} /* (the next game's clip: its sound too, while sound is on; previews set to play with sound start with it) */
+  v.addEventListener("loadeddata",()=>{if(BOX.on||(BOX.user==null&&pvUi("previewSound")))boxSoundOn();else boxSoundAhead()})} /* (the next game's clip: its sound too, while sound is on; previews set to play with sound start with it) */
+/* (beta.14: the sound took a moment after turning it on) a clip whose sound is a file of its own ((T)rustyShelf's YouTube
+   clips): that file is asked for and loaded, paused, as soon as the clip is in, so turning the sound on is instant */
+function boxSoundAhead(){const v=$("dVideo"),src=v&&v.getAttribute("src");if(!src||!api.previewClipAudio||(BOX.pre&&BOX.pre.src===src))return;
+  if(PV.r&&PV.r.steam)return; /* (a Steam trailer, like your own videos, has its sound in it: nothing to fetch) */const pre=BOX.pre={src,r:null};
+  Promise.resolve(api.previewClipAudio(src)).then(r=>{if(BOX.pre!==pre)return;pre.r=r||{clip:false};if(r&&r.clip&&r.url&&!BOX.on){const a=boxAudio();if(a.getAttribute("src")!==r.url){a.src=r.url;try{a.load()}catch{}}}}).catch(()=>{if(BOX.pre===pre)BOX.pre=null})}
 function boxVolSet(x,save){x=Math.max(0,Math.min(1,Math.round(x*20)/20));if(cfgInfo)cfgInfo.config.ui.trailerVol=x;boxApplyVol();dvSndPaint();
   clearTimeout(BOX.saveT);BOX.saveT=setTimeout(()=>uiSet("trailerVol",x),save?0:500)}
 /* the pill: the speaker turns the sound on and off; the bar is pressed or dragged for the volume (which turns it on) */
 function dvSndBuild(){const s=document.createElement("div");s.className="dv-snd";
-  s.innerHTML='<button type="button" class="dv-spk" tabindex="-1" aria-label="Sound on or off"><svg viewBox="0 0 24 24"><path class="b" d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="w" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button><span class="dv-vbar" role="slider" aria-label="Trailer volume" aria-valuemin="0" aria-valuemax="100"><i></i></span><span class="dv-vk"></span>';
+  s.innerHTML='<button type="button" class="dv-spk" tabindex="-1" aria-label="Sound on or off"><svg viewBox="0 0 24 24"><path class="b" d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="w" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button><span class="dv-vbar" role="slider" aria-label="Trailer volume" aria-valuemin="0" aria-valuemax="100"><i></i><b></b></span><span class="dv-vk"></span>';
   s.querySelector(".dv-spk").addEventListener("click",e=>{e.stopPropagation();setInput("pointer");if(BOX.on){BOX.user=false;boxSoundOff()}else{BOX.user=true;boxSoundOn()}});
   const bar=s.querySelector(".dv-vbar");let drag=false;const at=e=>{const r=bar.getBoundingClientRect();return (e.clientX-r.left)/Math.max(1,r.width)};
   bar.addEventListener("pointerdown",e=>{e.stopPropagation();e.preventDefault();setInput("pointer");drag=true;try{bar.setPointerCapture(e.pointerId)}catch{}boxVolSet(at(e));if(!BOX.on){BOX.user=true;boxSoundOn()}});
   bar.addEventListener("pointermove",e=>{if(drag)boxVolSet(at(e))});
   const up=e=>{if(!drag)return;drag=false;boxVolSet(at(e),true)};bar.addEventListener("pointerup",up);bar.addEventListener("pointercancel",()=>{drag=false});
   s.addEventListener("click",e=>e.stopPropagation()); /* (a click on the pill never reaches the box under it) */
+  /* (beta.14) the mouse wheel over the pill sets the volume too (over the rest of Details it still scrolls the page) */
+  s.addEventListener("wheel",e=>{e.preventDefault();e.stopPropagation();if(!e.deltaY||performance.now()-(s._wt||0)<90)return;s._wt=performance.now();setInput("pointer");boxVolStep(e.deltaY<0?1:-1)},{passive:false}); /* (a touchpad's stream of small steps: one step per 90 ms) */
   return s}
 function boxVolStep(d){if(!BOX.on){BOX.user=true;boxSoundOn();return}boxVolSet(boxVol()+d*.1);play_("tick",{dir:d})}
 function trailerA(){const v=$("dVideo"),playing=DV2&&PV&&PV.key&&v&&v.getAttribute("src");if(!playing){openTrailer();return} /* (nothing playing in the box yet: full screen, as before) */
   play_("tick");if(BOX.on){BOX.user=false;boxSoundOff()}else{BOX.user=true;boxSoundOn()}}
 /* the keyboard: - and + with the trailer box selected */
 addEventListener("keydown",e=>{if(!DV2||mode!=="details"||document.activeElement!==$("dTrailer"))return;const k=e.key;
+  if(k==="ArrowLeft"||k==="ArrowRight"){e.preventDefault();e.stopImmediatePropagation();setInput("kbd");boxVolStep(k==="ArrowRight"?1:-1);return} /* (beta.14) ← → as on the d-pad */
   if(k==="-"||k==="_"){e.preventDefault();e.stopImmediatePropagation();setInput("kbd");boxVolStep(-1)}else if(k==="="||k==="+"){e.preventDefault();e.stopImmediatePropagation();setInput("kbd");boxVolStep(1)}}); /* (stopped here: the app's own - / + volume used to change too) */
 function pvBoxStart(k){const r=PV.r;if(!r||PV.key!==k)return;const box=$("dMedia"),tag=$("dMediaTag");if(!DV2)$("dMediaIn").style.backgroundImage=$("dHeroBg").style.backgroundImage; // (this game's art under the picture as it fades in)
-  if(r.type==="file"){pvBgStop();pvBoxWait(k);tag.textContent=r.steam?"Steam trailer":r.yt?"Trailer":"Preview";pvVid($("dVideo"),r.url,k,()=>{box.classList.add("on","ready");aSndPaint();if(DV2&&$("dTrailer").hidden){$("dTrailer").hidden=false;dvSndPaint()}})} /* (beta.12: a clip found by search, with no trailer link, still gets the box's controls: A for its sound) */
+  if(r.type==="file"){pvBgStop();pvBoxWait(k);tag.textContent=r.steam?"Steam trailer":r.yt?"Trailer":"Preview";pvVid($("dVideo"),r.url,k,()=>{box.classList.add("on","ready");aSndPaint();if(DV2&&$("dTrailer").hidden){$("dTrailer").hidden=false;dvSndPaint()}if(DV2&&!BOX.on)boxSoundAhead()})} /* (beta.14: its sound fetched ahead, so turning it on is instant) */ /* (beta.12: a clip found by search, with no trailer link, still gets the box's controls: A for its sound) */
   // (beta.9, Windows) Overview never loads YouTube's own player by itself: it's a heavy web page laid over the app, and with the
   // trailer at the top of Overview it loaded on every Details open, lagged and took the controller away while it did. The
   // box waits for the console trailer clip instead (made in the background, a plain video); full screen still opens YouTube
@@ -1249,17 +1439,18 @@ if(api.onPreviewYt)api.onPreviewYt(d=>{if(!d||d.id!==PV.yt)return;if(d.state==="
 // (beta.8) a console trailer clip is ready (main/ytclips.js): if you're still on that game it plays like a Steam clip,
 // behind the case in Details or behind the shelf. YouTube's player already playing in the Media tab is left alone (the
 // clip takes over next time the tab opens).
+if(api.onNotice)api.onNotice(t=>{if(t)toast(t)}); /* (beta.12) a message from main (Linux: Power refused) */
 if(api.onPreviewClip)api.onPreviewClip(d=>{if(!d||!d.id)return;
   // (beta.11) no clip coming (the trailer is gone and nothing else fits): the waiting box closes now, not after 45 s
   if(d.none){if(mode==="details"&&PV.key&&PV.r&&PV.r.id===d.id&&(PV.r.type==="pending"||d.gone&&PV.r.type==="youtube")){pvBoxStop();if(d.gone){PV.r=null;$("dTabMedia").classList.remove("has")}} /* (a dead video: YouTube's player would only show its error) */if(PV.bwait&&PV.bwait.id===d.id)PV.bwait=null;return}
   if(!d.url)return;
-  if(mode==="details"&&PV.key&&PV.r&&PV.r.id===d.id&&(PV.r.type==="youtube"||PV.r.type==="pending")){const k=PV.key,ytOn=!!PV.yt;PV.r={type:"file",url:d.url,yt:d.id};
+  if(pvDet()&&PV.key&&PV.r&&PV.r.id===d.id&&(PV.r.type==="youtube"||PV.r.type==="pending")){const k=PV.key,ytOn=!!PV.yt;PV.r={type:"file",url:d.url,yt:d.id};
     $("dTabMedia").classList.add("has");$("dNoMedia").hidden=true;
     if(dTabNow()===MEDIA_TAB){if(!ytOn)pvBoxStart(k)}else pvVid($("pvBack"),d.url,k,()=>app.classList.add("pv-det"))}
   if(PV.bwait&&PV.bwait.id===d.id&&PV.bkey===PV.bwait.k&&mode==="browse"&&shelfMovedAt>=0&&lastInputAt>0){const k=PV.bkey;PV.bwait=null;pvBackPlay(k,d.url)}});
 // the panel scrolls: YouTube's player steps aside and comes back where the box now is
 $("details").addEventListener("scroll",()=>{if(!PV.yt||!api.previewYtMove)return;api.previewYtMove(null,false);clearTimeout(PV.st);PV.st=setTimeout(()=>{if(!PV.yt)return;const rc=pvRect();api.previewYtMove(rc,!!rc)},180)},{passive:true});
-addEventListener("resize",()=>{if(PV.yt&&api.previewYtMove){const rc=pvRect();api.previewYtMove(rc,!!rc)}});
+addEventListener("resize",()=>{if(PV.yt&&api.previewYtMove&&mode!=="shot"){const rc=pvRect();api.previewYtMove(rc,!!rc)}});
 // the shelf's own preview, behind the cases
 function pvBackStop(){clearTimeout(PV.bt);PV.bkey="";PV.bwait=null;app.classList.remove("pv-on");const v=$("pvBack");if(v&&v.getAttribute("src")){const was=v.src;setTimeout(()=>{if(v.src===was&&!PV.bkey){v.pause();v.removeAttribute("src");try{v.load()}catch{}}},650)}}
 // (beta.9, Windows, previews in Details only) resting 2 s on a game on the shelf quietly asks for its preview: a console
@@ -1291,8 +1482,7 @@ setTimeout(()=>pvHint(),9000);
 async function clipHint(){const ui=cfgInfo&&cfgInfo.config&&cfgInfo.config.ui;if(!ui||ANDROID||!api.clipStatus||!api.clipHelper||!cfgInfo.config.setupDone)return;
   if(ui.clipHint||(ui.previews||"off")==="off"||ui.previewClips===false)return;
   let s=null;try{s=await api.clipStatus()}catch{}if(!s||!s.supported||s.helper||s.getting)return;
-  uiSet("clipHint",true);
-  noteShow({kick:"Video previews",title:"Console games can play their trailers too",
+  noteShow({seen:()=>uiSet("clipHint",true),kick:"Video previews",title:"Console games can play their trailers too",
     sub:"(T)rustyShelf needs a free helper (yt-dlp, about 25 MB) to save a short clip of each console game's trailer, so it plays on the shelf and in Details like Steam games do. It's fetched once.",
     primary:["Get the helper",()=>{toast("Getting the trailer helper…");api.clipHelper().then(ok=>toast(ok?"Console trailers are ready: rest on a console game to see its trailer":"Couldn't get the trailer helper. Try again in Settings → Video previews.")).catch(()=>{})}],
     secondary:["Not now",()=>toast("You can get it any time in Settings → Video previews.")]})}
@@ -1304,13 +1494,20 @@ async function deckAdd(){toast("Adding (T)rustyShelf to Steam (Steam closes and 
   toast(r&&r.ok?(r.updated?"(T)rustyShelf's Steam entry is up to date. Start it from Steam (Game Mode)":"(T)rustyShelf is in Steam now: start it from your Library in Game Mode (Non-Steam)"):"Couldn't add (T)rustyShelf to Steam"+(r&&why[r.why]?": "+why[r.why]:"")+".");return r}
 async function deckHint(){const ui=cfgInfo&&cfgInfo.config&&cfgInfo.config.ui;if(!ui||ANDROID||!api.deckInfo||!cfgInfo.config.setupDone||ui.deckHint)return;
   let d=null;try{d=await api.deckInfo()}catch{}if(!d||!d.deck||d.steam||d.gameMode)return;
-  uiSet("deckHint",true);
-  const steps=d.inSteam?["Switch to Game Mode and start (T)rustyShelf from your Library (Non-Steam)","To leave a game, hold Select + Start for a moment"]
-    :["Add (T)rustyShelf to Steam (the button below does it for you)","Switch to Game Mode and start it from your Library (Non-Steam)","To leave a game, hold Select + Start for a moment"];
-  noteShow({wide:true,kick:"Steam Deck",title:"Start (T)rustyShelf from Steam for your games' controls",
+  const leave=`To leave a game, hold ${padWord("view")} + ${padWord("menu")} for a moment`; /* (beta.12: the Deck's own names, View and Menu) */
+  const steps=d.inSteam?["Switch to Game Mode and start (T)rustyShelf from your Library (Non-Steam)",leave]
+    :["Add (T)rustyShelf to Steam (the button below does it for you)","Switch to Game Mode and start it from your Library (Non-Steam)",leave];
+  noteShow({seen:()=>{uiSet("deckHint",true);uiSet("leaveHint",true)},wide:true,kick:"Steam Deck",title:"Start (T)rustyShelf from Steam for your games' controls",
     sub:"Started outside Steam, the Deck's controller works as a keyboard and mouse here, so B is the Esc key and most emulators quit their game on it. Started from Steam, B is just B.",items:steps,
     primary:d.inSteam||!d.canAdd?["Got it",null]:["Add (T)rustyShelf to Steam",()=>deckAdd()],secondary:d.inSteam||!d.canAdd?null:["Not now",()=>toast("You can add it any time in Settings → System.")]})}
 setTimeout(()=>deckHint(),11000);
+// (beta.12) Linux / Steam Deck, once after setup: how to leave a game, since there's no Home menu there (the Steam button is
+// Steam's). Not when the Steam Deck card above is about to say it
+async function leaveHint(){const ui=cfgInfo&&cfgInfo.config&&cfgInfo.config.ui;if(!ui||ANDROID||!(window.bsPlatform&&bsPlatform.os==="linux")||!cfgInfo.config.setupDone||ui.leaveHint)return;
+  let d=null;try{d=api.deckInfo?await api.deckInfo():null}catch{}if(d&&d.deck&&!d.steam&&!d.gameMode)return; /* (the Steam Deck card's own list says it) */
+  noteShow({seen:()=>uiSet("leaveHint",true),kick:d&&d.deck?"Steam Deck":"Linux",title:"Leaving a game",
+    sub:`To come back to the shelf, hold ${padWord("view")} + ${padWord("menu")} for a moment during any game. Quitting from the emulator's own menu works too.`,primary:["Got it",null]})}
+setTimeout(()=>leaveHint(),13000);
 // ---------- (beta.7) notes on the shelf: "a new version is out" (with its highlights) and "What's new" after updating ----------
 // One card in Settings' look over the shelf, its own mode ("note"): A picks the lit button, B / Esc closes, left / right
 // moves between the two buttons, the same as every other panel. Only shown on the shelf while nothing moves; a note that
@@ -1318,39 +1515,85 @@ setTimeout(()=>deckHint(),11000);
 // for a newer version (GitHub), shown as plain text only.
 const WN=()=>Array.isArray(window.BS_WHATSNEW)?window.BS_WHATSNEW:[];
 const appVer=()=>cfgInfo&&cfgInfo.version||"";
-const wnEntry=v=>WN().find(e=>ANDROID?e.android===v:e.version===v)||null;
+/* (beta.14) a test build ("1.82.0-beta.14-test.4") has its release's notes; versions are put in order as main/updates.js does */
+const wnBase=v=>String(v||"").trim().replace(/^v/,"").replace(/[-.]test\.?\d+$/i,"");
+function wnCmp(a,b){const P=v=>{const m=/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?/.exec(wnBase(v));return m?{n:[+m[1],+(m[2]||0),+(m[3]||0)],p:m[4]?m[4].split(".").map(x=>/^\d+$/.test(x)?+x:x):[]}:null};
+  const x=P(a),y=P(b);if(!x||!y)return 0;for(let i=0;i<3;i++)if(x.n[i]!==y.n[i])return x.n[i]-y.n[i];
+  if(!x.p.length||!y.p.length)return (x.p.length?-1:0)+(y.p.length?1:0);
+  for(let i=0;i<Math.max(x.p.length,y.p.length);i++){const p=x.p[i],q=y.p[i];if(p===undefined)return -1;if(q===undefined)return 1;if(p===q)continue;
+    if(typeof p==="number"&&typeof q==="number")return p-q;if(typeof p==="number")return -1;if(typeof q==="number")return 1;return p<q?-1:1}return 0}
+const wnVer=e=>ANDROID?e.android:e.version;
+const wnEntry=v=>WN().find(e=>wnVer(e)&&wnBase(wnVer(e))===wnBase(v))||null;
+// every version after the one last seen, up to this one, newest first (an update that skipped some gets theirs too)
+const wnSince=(from,to)=>WN().filter(e=>{const x=wnVer(e);return x&&wnCmp(x,to)<=0&&wnCmp(x,from)>0});
 // a release's Markdown, down to its bullet points as plain text
 function mdBullets(md){return String(md||"").split(/\r?\n/).map(l=>/^\s*[-*•]\s+(.+)$/.exec(l)).filter(Boolean).map(m=>m[1].replace(/\[([^\]]+)\]\([^)]*\)/g,"$1").replace(/\*\*|__|`/g,"").replace(/<[^>]*>/g,"").trim()).filter(Boolean).map(s=>s.length>140?s.slice(0,137)+"…":s)}
 const NOTE={el:null,btns:[],i:0,queue:[],t:0};
 function noteShow(o){
+  if(!o.tries&&(NOTE.title===o.title&&NOTE.el||NOTE.queue.some(q=>q.title===o.title)))return; /* the same note asked for again (another update check) while it waits or shows */
   if(NOTE.el||mode!=="browse"||(typeof qm!=="undefined"&&qm.open)/* (beta.8: never over the open quick menu) */||(window.BS_TOUR&&BS_TOUR.on())/* (beta.11: nor over the shelf tour; it waits its turn) */||sysBusy()||(window.BS_BUSY&&BS_BUSY())||document.querySelector("#setup.on, #settings.on")){o.tries=(o.tries||0)+1;if(o.tries<40){NOTE.queue.push(o);clearTimeout(NOTE.t);NOTE.t=setTimeout(noteNext,6000)}return}
-  const el=document.createElement("div");el.className="note-card"+(o.wide?" wide":"");el.setAttribute("role","dialog");el.setAttribute("aria-label",o.title);
+  const el=document.createElement("div");el.className="note-card"+(o.wide?" wide":"")+(o.cls?" "+o.cls:"");el.setAttribute("role","dialog");el.setAttribute("aria-label",o.title);
   const add=(tag,cls,text)=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;el.append(e);return e};
   add("div","nc-kick",o.kick);add("div","nc-title",o.title);if(o.sub)add("div","nc-sub",o.sub);
   if(o.items&&o.items.length){const ul=document.createElement("ul");ul.className="nc-list";o.items.forEach(t=>{const li=document.createElement("li");li.textContent=t;ul.append(li)});el.append(ul)}
+  /* (beta.14) o.body: a part that scrolls (the patch notes): up / down, the right stick, the wheel or a finger */
+  NOTE.body=null;if(typeof o.body==="function"){const bd=document.createElement("div");bd.className="nc-body";o.body(bd);el.append(bd);NOTE.body=bd}
   const row=document.createElement("div");row.className="nc-btns";el.append(row);
-  NOTE.btns=[o.primary,o.secondary].filter(Boolean).map(([label,run],i)=>{const b=document.createElement("button");b.type="button";b.className="btn"+(i===0?" primary":"");b.textContent=label;b.addEventListener("click",()=>noteClose(run));row.append(b);return b});
-  NOTE.el=el;NOTE.i=0;mode="note";app.classList.add("note-open");app.append(el);noteLight();play_("panel");renderHints();requestAnimationFrame(()=>el.classList.add("on"))}
+  /* (beta.14) a button's third part names its key ("ok" / "back"): its A / B (Enter / Esc) shows on it, as you're holding; o.scrollHint: "Scroll" beside them */
+  if(o.scrollHint){const hn=document.createElement("div");hn.className="nc-hint";hn.innerHTML='<span class="nc-k" data-key="scroll"></span><span class="nc-hl"></span>';row.append(hn)}
+  NOTE.btns=[o.primary,o.secondary].filter(Boolean).map(([label,run,key],i)=>{const b=document.createElement("button");b.type="button";b.className="btn"+(i===0?" primary":"")+(key==="back"?" nc-close":"");
+    if(key){b.innerHTML=`<span class="nc-k" data-key="${key}"></span><span class="nc-bl"></span>`;b.querySelector(".nc-bl").textContent=label}else b.textContent=label;b.addEventListener("click",()=>noteClose(run));row.append(b);return b});
+  /* o.seen: the note is remembered as shown only now that it is (callers used to mark it first, so a note that waited
+     too long, or a (T)rustyShelf closed meanwhile, never showed at all) */
+  if(typeof o.seen==="function")try{o.seen()}catch{}
+  NOTE.el=el;NOTE.title=o.title;NOTE.i=0;mode="note";app.classList.add("note-open");app.append(el);noteKeys();noteLight();play_("panel");renderHints();requestAnimationFrame(()=>el.classList.add("on"))}
+// the card's keys, for what you're holding: a controller's A / B (its own style), the keyboard's Enter / Esc, nothing for a
+// mouse or a finger (the buttons say it); again whenever you switch (renderHints)
+function noteKeys(){const el=NOTE.el;if(!el)return;const pad=showPad(),kb=!pad&&inputMode==="kbd"&&kbdEver; /* (keys only once one was pressed: (T)rustyShelf starts out assuming a keyboard) */
+  el.querySelectorAll(".nc-k[data-key]").forEach(s=>{const k=s.dataset.key;s.innerHTML=pad?(k==="scroll"?'<span class="g">↑↓</span>':glyph(k==="ok"?"x":"o")):kb?`<span class="g">${k==="ok"?"Enter":k==="back"?"Esc":"↑ ↓"}</span>`:""});
+  const hl=el.querySelector(".nc-hl");if(hl)hl.textContent=pad||kb?"Scroll":"Scroll or swipe for more"}
 function noteNext(){if(NOTE.el)return;const o=NOTE.queue.shift();if(o)noteShow(o)}
 function noteLight(){NOTE.btns.forEach((b,i)=>b.classList.toggle("pad-focus",i===NOTE.i));const b=NOTE.btns[NOTE.i];if(b)try{b.focus({preventScroll:true})}catch{}}
 function noteMove(d){if(NOTE.btns.length<2)return;NOTE.i=(NOTE.i+d+NOTE.btns.length)%NOTE.btns.length;noteLight();play_("tick",{dir:d})}
 function notePick(){const b=NOTE.btns[NOTE.i];if(b)b.click()}
-function noteClose(run){const el=NOTE.el;if(!el)return;NOTE.el=null;NOTE.btns=[];el.classList.remove("on");setTimeout(()=>el.remove(),260);mode="browse";app.classList.remove("note-open");renderHints();if(typeof run==="function")setTimeout(run,60);else sfx.back();
+function noteScroll(dy,smooth){const b=NOTE.body;if(!b)return;try{b.scrollBy({top:dy,behavior:smooth&&!document.documentElement.classList.contains("reduce-motion")?"smooth":"auto"})}catch{b.scrollTop+=dy}}
+function noteClose(run){const el=NOTE.el;if(!el)return;NOTE.el=null;NOTE.btns=[];NOTE.body=null;el.classList.remove("on");setTimeout(()=>el.remove(),260);mode="browse";app.classList.remove("note-open");renderHints();if(typeof run==="function")setTimeout(run,60);else sfx.back();
   if(NOTE.queue.length){clearTimeout(NOTE.t);NOTE.t=setTimeout(noteNext,900)}}
 // a newer version on GitHub (main/updates.js): its highlights and the way to its notes, once per version
-function noteUpdate(r){if(!r||!r.newer||!r.latest)return;let seen="";try{seen=localStorage.getItem("updateSeen")||""}catch{}if(seen===r.latest)return;
-  try{localStorage.setItem("updateSeen",r.latest)}catch{}const hl=mdBullets(r.notes).slice(0,3);
-  noteShow({kick:"Update available",title:`(T)rustyShelf ${r.latest} is out`,sub:hl.length?"":"A new version is ready to download.",items:hl,
-    primary:["See what's new",()=>{if(window.Setup)Setup.open({page:"whatsnew"})}],secondary:["Later",null]})}
+/* (beta.14) a (T)rustyShelf that can update itself (main/updateflow.js) offers Update now first, then What's new */
+async function noteUpdate(r){if(!r||!r.newer||!r.latest)return;let seen="";try{seen=localStorage.getItem("updateSeen")||""}catch{}if(seen===r.latest)return;
+  const hl=mdBullets(r.notes).slice(0,3),notes=()=>{if(window.Setup)Setup.open({page:"whatsnew"})};let can=false;try{const i=api.updateInfo&&!ANDROID?await api.updateInfo():null;can=!!(i&&i.support)}catch{}
+  noteShow({seen:()=>{try{localStorage.setItem("updateSeen",r.latest)}catch{}},kick:"Update available",title:`(T)rustyShelf ${r.latest} is out`,sub:hl.length?"":can?"Update now downloads it and restarts into it. Your setup stays as it is.":"A new version is ready to download.",items:hl,
+    primary:can?["Update now",()=>updNow()]:["See what's new",notes],secondary:can?["What's new",notes]:["Later",null]})}
+/* (beta.14) Update now from the card: it downloads in the background (Settings → System shows how far); once it's in, a card
+   offers Restart to update (main refuses during a game) */
+function updNow(){Promise.resolve(api.updateStart()).then(s=>{if(s&&s.state==="error")toast(s.error||"Couldn't start the update");else if(s&&s.state==="downloading")toast(`Downloading (T)rustyShelf ${s.version}… Settings → System shows how far it is.`)}).catch(e=>toast(e.message||String(e)))}
+if(api&&api.onUpdateState&&!ANDROID)api.onUpdateState(s=>{if(!s)return;
+  if(s.state==="ready")noteShow({kick:"Update ready",title:`(T)rustyShelf ${s.version} is ready`,sub:s.selfRestart===false?"(T)rustyShelf closes and updates itself. Start it again from Steam afterwards. Your settings and games stay as they are.":"(T)rustyShelf closes, updates itself and opens again. Your settings and games stay as they are.",
+    primary:[s.selfRestart===false?"Close to update":"Restart to update",()=>Promise.resolve(api.updateInstall()).catch(e=>toast(e.message||String(e)))],secondary:["Later",null]});
+  else if(s.state==="error"&&s.error&&!(window.Settings&&Settings.isOpen&&Settings.isOpen()))toast(s.error)});
 // the first start of a new version: its highlights, once (a fresh install just remembers the version)
 function wnCheck(n=0){if(!cfgInfo||!cfgInfo.config){if(n<20)setTimeout(()=>wnCheck(n+1),1500);return}const v=appVer(),ui=cfgInfo.config.ui;if(!v||ui.lastSeenVersion===v)return;
-  if(!/\d/.test(v))return; /* (a build without a version number, like the Android one's "Android") */const first=!cfgInfo.config.setupDone,e=wnEntry(v);uiSet("lastSeenVersion",v);if(first||!e)return;
-  noteShow({wide:true,kick:"Updated",title:`What's new in ${v}`,sub:e.title,items:(e.highlights||[]).slice(0,5),primary:["Got it",null],secondary:["All the notes",()=>{if(window.Setup)Setup.open({page:"whatsnew"})}]})}
+  if(!/\d/.test(v))return; /* (a build without a version number, like the Android one's "Android") */const first=!cfgInfo.config.setupDone;if(first){uiSet("lastSeenVersion",v);return}
+  /* (beta.14) the versions since the last one seen; none of them (the same release's next test build, or no last one): this one's */
+  const prev=ui.lastSeenVersion||"";let L=prev&&wnBase(prev)!==wnBase(v)?wnSince(prev,v):[];if(!L.length){const e=wnEntry(v);if(e)L=[e]}
+  if(!L.length){uiSet("lastSeenVersion",v);return}
+  /* (beta.14) a small card with one button, Read the patch notes (B / Esc / Back just closes it); the notes open in the same
+     card, sized to any screen (TV, laptop, the Thor, a phone) */
+  noteShow({seen:()=>uiSet("lastSeenVersion",v),wide:true,kick:"Updated",title:`(T)rustyShelf ${wnBase(v)}`,primary:["Read the patch notes",()=>wnRead(L),"ok"],secondary:["Close",null,"back"]})}
+// the patch notes: each version since the last one seen (newest first), its headline, then what changed everywhere and on
+// this platform (the other platforms' sections left out); scrolls with up / down, the right stick, the wheel or a finger
+function wnRead(L){if(!L||!L.length)return;const os=window.bsPlatform&&bsPlatform.os||"windows",mine=os==="android"?/^android|\bandroid\b/i:os==="linux"?/^linux|\blinux\b/i:/^windows/i; /* (beta.14: a "Windows and Linux" heading is Linux's too) */
+  noteShow({wide:true,cls:"pnotes",kick:"Patch notes",title:`(T)rustyShelf ${wnVer(L[0])}`+(L.length>1?` and ${L.length-1} earlier`:""),primary:["Close",null,"back"],scrollHint:true,body:bd=>{let h="";
+    for(const e of L){if(L.length>1)h+=`<div class="pn-ver">(T)rustyShelf ${qsEsc(wnVer(e))}${e.date?" · "+qsEsc(e.date):""}</div>`;h+=`<div class="pn-lead">${qsEsc(e.title||"")}</div>`;
+      for(const s of e.sections||[]){const all=!/^(windows|android|linux)/i.test(s.h); /* (Everywhere, or an older version's New / Better / Fixed) */if(!(all||mine.test(s.h))||!(s.items||[]).length)continue;
+        if(!/^everywhere/i.test(s.h))h+=`<div class="pn-h">${qsEsc(s.h)}</div>`;h+=`<ul class="pn-list">${s.items.map(([t,m])=>`<li><b>${qsEsc(t)}</b>${m?`<span>${qsEsc(m)}</span>`:""}</li>`).join("")}</ul>`}}
+    bd.innerHTML=h}})}
 setTimeout(()=>wnCheck(),5000);
 // anything that takes over the screen (Settings, the quick menu, a game starting, the museum) ends both
-function pvGuard(){if(!PV)return;if(PV.key&&(mode!=="details"||document.querySelector("#setup.on, #settings.on")))pvStop();if(PV.bkey&&mode!=="browse")pvBackStop()}
-addEventListener("blur",()=>{if(PV.yt&&api.previewYtMove)api.previewYtMove(null,false)});addEventListener("focus",()=>{if(PV.yt&&api.previewYtMove){const rc=pvRect();api.previewYtMove(rc,!!rc)}});
-function closeDetails(silent){if(mode!=="details")return;dMenuClose(true);pvStop();app.classList.remove("pv-on");padSet($("details"),null);mode="browse";app.classList.remove("details-open");$("details").setAttribute("aria-hidden","true");renderHints();if(!silent)sfx.back()}
+function pvGuard(){if(!PV)return;const held=(!!PV.held&&mode==="achv")||mode==="shot"; /* (beta.12: under the screenshot viewer nothing is stopped: a playing trailer is held, a coming one keeps coming) */ /* (beta.12) Achievements over Details holds the trailer (pvHold): a hints redraw meanwhile mustn't stop it for good */if(PV.key&&!held&&(mode!=="details"||document.querySelector("#setup.on, #settings.on")))pvStop();if(PV.bkey&&!held&&mode!=="browse")pvBackStop()}
+addEventListener("blur",()=>{if(PV.yt&&api.previewYtMove)api.previewYtMove(null,false)});addEventListener("focus",()=>{if(PV.yt&&api.previewYtMove&&mode!=="shot"){const rc=pvRect();api.previewYtMove(rc,!!rc)}});
+function closeDetails(silent){if(mode!=="details")return;dMenuClose(true);ASND.on=null;if(DV2){BOX.user=null;dv.fg=""} /* (beta.14: opened again, Details starts on Overview) */if(DV2&&(BOX.on||BOX.a)){boxSoundOff();if(BOX.a){BOX.a.removeAttribute("src");try{BOX.a.load()}catch{}}} /* (beta.12: the trailer box's sound lasts until Details closes) */pvStop();app.classList.remove("pv-on");padSet($("details"),null);mode="browse";if(DV2)applyRotation();app.classList.remove("details-open");$("details").setAttribute("aria-hidden","true");renderHints();if(!silent)sfx.back()}
 
 /* ---------- Switch 2: which build ---------- */
 // People keep several Eglantine forks (a game can run better in one than another): Play on a Switch 2 game asks which
@@ -1406,7 +1649,7 @@ function bpDone(v){if(!bp)return;const b=bp;bp=null;mode=b.prev;b.el.classList.r
    D-pad move through the grid, A uses, B (Esc) closes; a click or tap uses a tile. The main side keeps the addresses:
    the page sends a game id and an option's key only */
 let cp=null,cpReturn=null;
-async function pcCoverOpen(g,term,batch){
+async function pcCoverOpen(g,term,batch){if(kidBlock())return;
   if(!api.pcCoverOptions||cp||bp||(mode!=="browse"&&mode!=="details"))return;
   const el=document.createElement("div");el.className="buildpick coverpick";
   const card=document.createElement("div");card.className="bp-card";card.setAttribute("role","dialog");card.setAttribute("aria-label","Choose a cover");
@@ -1522,6 +1765,17 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms)); // let the screen fade to black
 // (beta.9) a short note of what the screen is doing, with its memory use: main keeps the last ten and writes them to the
 // log only if the screen crashes (no log noise otherwise). The Thor / the demo page have no api.crumb: nothing is sent
 function uiCrumb(t){try{if(!api.crumb)return;const m=performance.memory;api.crumb(String(t).slice(0,120)+(m?` · js ${Math.round(m.usedJSHeapSize/1048576)}/${Math.round(m.jsHeapSizeLimit/1048576)} MB`:"")+` · ${document.querySelectorAll("img").length} img`)}catch{}}
+/* (beta.14) the BIOS check: what Settings → a console → Set up for me knows (main emusetup:status: RetroArch's files for
+   the console, PCSX2's and DuckStation's BIOS folder), looked at once per console in the background (a few at start-up, then
+   when you press Play) and kept until Settings closes. Before a game whose console needs a missing BIOS: a card with Show
+   me how (that console's page) or Play anyway (not asked again this session). Never blocks a game that might still run */
+const BIOS_ST=new Map(),BIOS_OK=new Set();
+function biosPeek(id){if(ANDROID||!id||!api.emuSetupStatus||BIOS_ST.has(id))return;BIOS_ST.set(id,null);
+  Promise.resolve(api.emuSetupStatus(id)).then(st=>{const b=st&&st.supported&&st.bios;BIOS_ST.set(id,b?{ok:!!b.ok,need:b.need,emu:st.name||""}:{ok:true})}).catch(()=>BIOS_ST.set(id,{ok:true}))}
+function biosWarn(s){if(!s||!s.id)return false;biosPeek(s.id);const b=BIOS_ST.get(s.id);if(!b||b.ok||b.need==="opt"||BIOS_OK.has(s.id))return false;
+  noteShow({kick:"Before you play",title:`${b.emu||"The emulator"} needs a BIOS`,sub:`${s.name||"These"} games won't start without one. It comes from your own console: Show me how says where it goes.`,
+    primary:["Show me how",()=>{if(window.Setup)Setup.open({page:s.id})}],secondary:["Play anyway",()=>{BIOS_OK.add(s.id);play()}]});return true}
+setTimeout(()=>{if(ANDROID)return;let k=0;for(const sh of allShelves){if(!sh||sh.kind!=="console"||!hasGames(sh))continue;const id=sh.id;setTimeout(()=>biosPeek(id),(k++)*500)}},20000); // (a few seconds after start-up, one console at a time)
 function play(){
   {const g=curGame();uiCrumb("Play: "+(g?g.title:"?"))}
   const es=!rawItem()&&(mode==="browse"||mode==="details")&&!sysBusy()?emptyShelf():null;if(es){play_("panel");Setup.open({page:es.kind==="steam"?"steam":es.id});return}
@@ -1530,9 +1784,10 @@ function play(){
   if(raw.kind==="random"){if(raw.pick)playPick(raw);else shuffle();return}
   if(cur()===HOME||cur()===ALL_SHELF){playPick({pick:{shelf:shelves.indexOf(shelfFor(raw)),game:raw}});return}
   const g=raw;
-  const s=cur().col?(g._sh||shelfFor(g)):cur(); // (beta.10) on a collection shelf: the game's own console (build picker, boot video and slide, its name)
+  const s=cur().col||shelfFor(g)!==cur()?(g._sh||shelfFor(g)):cur(); // (beta.10) on a collection shelf: the game's own console (build picker, boot video and slide, its name). (beta.14) A game added to another shelf (+ Add to…) too
   // Switch 2: which build first (before the boot slide starts); Back on the list leaves you on the shelf
   if(needsBuild(g,s)){pickBuild(g).then(exe=>{if(exe==null)return;nextBuild={id:g.id,exe};play()});return}
+  if(g.kind==="rom"&&biosWarn(s))return; // (beta.14) a BIOS this console can't start without is missing: a card first (Play anyway goes on)
   const boot=g.kind==="rom"&&s.bootOnLaunch&&!s.useIpl,vid=boot&&!!(themes[s.id]||{}).boot;
   // your boot video (Customize) plays first when this console has one and its switch is on; otherwise the boot slide
   // covers the emulator starting (it stays until the game's window is up, then fades to black), and with the slide off
@@ -1576,7 +1831,7 @@ function openInspect(){uiCrumb("Inspect");
     const from=slotPose(slots[sel]),hs=slots[sel];if(from&&hs&&hs.el){clearTimeout(hs.el._gl);hs.el.classList.add("glowfade","lift")}
     // the shelf box stays until the 3D case is drawn and ready to take its place; then both swap in the same frame
     const onStart=()=>{if(isp.tok!==tok||mode!=="inspect")return;if(hs&&hs.el){hs.el.classList.remove("unhold");hs.el.classList.add("held");isp.held=hs}app.classList.add("inspecting");el.classList.add("on")};
-    el.classList.add("gl");gl=Inspect3D.open({from,where:from?()=>slotPose(hs):null,standIn:from&&hs.img,onStart,sys:s.id,rc:style.rc||.04,ratio:style.ratio,depth:style.depth,caseColor:style.caseColor,caseSide:style.caseSide,spineInk:style.spineInk,spineBand:style.spineBand,edge:style.edge||0,wrap:!!style.wrap,title:g.title,kind:m.kind,form:m.form||"",size:m.size,
+    el.classList.add("gl");gl=Inspect3D.open({from,where:from?()=>slotPose(hs):null,standIn:from&&hs.img,standInSpine:from&&hs.el&&hs.el.querySelector(".spine-img"),onStart, /* (beta.14: the spine's stand-in too, no blank spine popping in) */sys:s.id,pack:style.pack||null,rc:style.rc||.04,ratio:style.ratio,depth:style.depth,caseColor:style.caseColor,caseSide:style.caseSide,spineInk:style.spineInk,spineBand:style.spineBand,edge:style.edge||0,wrap:!!style.wrap,wrap:!!style.wrap,title:g.title,kind:m.kind,form:m.form||"",size:m.size,
       // sized copies (still sharp up close): full-size scans cost ~70 MB of video memory per game and half a second to upload
       front:thumb(front,1536),back:g.art&&g.art.back?thumb(g.art.back,1536):null,spine:g.art&&g.art.spine?thumb(g.art.spine,1536):null,disc:g.art&&g.art.disc?thumb(g.art.disc,1024):null,manual:manualCover(g)?thumb(manualCover(g),2048):null,modelUrl:th.media||null,modelOpts:th.mediaOpts||null});
   }}catch(err){gl=false;console.warn("3D inspect failed",err);api.log&&api.log("3D inspect failed: "+(err&&err.stack||err))}
@@ -1795,13 +2050,22 @@ function openReader(){
   // the booklet kept from last time only while it's still the cached one: after 24 others its pages are freed (blob URLs
   // revoked) and the reader showed blank pages; then it's simply made again
   if(!hasManual(g)&&(rd.bookletFor!==g.id||rd.bookletP!==bookletCache.get(g.id))){if(rd.making)return;rd.making=true;toast("Making a booklet for this game…");const bp=makeBooklet(g);bp.then(u=>{rd.making=false;rd.booklet=u;rd.bookletFor=g.id;rd.bookletP=bp;if(mode==="inspect"&&curGame()===g&&!rd.open)openReader()},e=>{rd.making=false;console.warn("booklet",e);toast("Couldn't make a booklet for this game")});return}
-  rd.pages=hasManual(g)?g.art.manual:rd.booklet;rd.i=0;rd.open=true;
+  rd.pages=hasManual(g)?g.art.manual:rd.booklet;rd.one=rdSmall();{const was=rd.pos.get(g.id);rd.i=was>0&&was<rd.pages.length?(rd.one||was%2===1?was:was-1):0}rd.open=true;rd.z=1;rd.px=rd.py=0;rdApply(); /* (beta.12: one page at a time on a small screen; back on the page you left) */
   // a first page that's a whole spread or print sheet: just its front cover, once that's cut out
   if(hasManual(g)&&window.Inspect3D&&Inspect3D.kit&&Inspect3D.kit.coverCrop){const pg=rd.pages;Inspect3D.kit.coverCrop(pg[0]).then(u=>{if(u&&rd.open&&rd.pages===pg){rd.pages=[u].concat(pg.slice(1));showSpread(false)}},()=>{})}
   $("inspect").classList.add("reading");$("reader").classList.add("on");$("reader").setAttribute("aria-hidden","false");
   if(window.Inspect3D)Inspect3D.setPaused(true);
   showSpread(false);renderIspHints();play_("open");
+  if(ANDROID&&rd.one&&rdView()!=="page")rdAutoFit(); /* (as the last manual was left: the whole page, or the page's width) */
 }
+const rdView=()=>{try{return localStorage.getItem("bs:rdView")||"width"}catch{return "width"}};
+/* (beta.12, Android) on a screen wider than the page (the Thor, a tablet or phone on its side) a manual opens at the page's
+   full width, its top first, the way a page is read on a phone: the print near its real size. L2 / a pinch / Whole page
+   shows the whole page; the zoomed page is drawn from the full-size scan once it has settled, so it stays sharp. A phone
+   held upright already shows the page at full width */
+function rdAutoFit(){const R=$("rdRight"),i0=rd.i,go=()=>{if(!rd.open||rd.i!==i0||rd.z!==1)return;const b=rdBase();if(!b.w)return;const f=(innerWidth*.96)/b.w;if(f<1.25)return;
+    rdZoomTo(Math.min(f,3));rdTop();rdApply();bsCtxSoon()};
+  if(R.complete&&R.naturalWidth)requestAnimationFrame(go);else R.addEventListener("load",()=>requestAnimationFrame(go),{once:true})}
 // "this is the wrong game's manual": set it aside (kept in .manual-originals), never pick that copy again, fetch the next
 // best match. Two presses, so a stray button doesn't throw a good manual away.
 // (beta.9) The first press opens a small fix menu for 8 s: Wrong game (the same button again) or Repair (the right game's
@@ -1835,24 +2099,61 @@ async function wrongManual(){const g=curGame();if(!g||!hasManual(g)||wrongBusy)r
     if(r.got){toastWork("Found it. Getting the pages…");await fixPages(g,r);const m=`✓ New manual for ${g.title}`;toastDone(fixReopen(g)?m:m+". Open its case to read it")}
     else toastDone(r.offline?`Set aside. Couldn't search right now (offline?); Settings → Manuals can search later`:`Set aside. No other match for ${g.title} yet; Settings → Manuals can search by hand`)}
   catch(e){fixRun=null;toast("Couldn't replace the manual: "+((e&&e.message)||e))}finally{fixRun=null;wrongBusy=false}}
-function closeReader(){if(!rd.open)return;rd.open=false;if(window.Inspect3D)Inspect3D.setPaused(false);$("inspect").classList.remove("reading");$("reader").classList.remove("on");$("reader").setAttribute("aria-hidden","true");renderIspHints();sfx.back()}
+function closeReader(){if(!rd.open)return;rdKeep();if(ANDROID&&rd.one){try{localStorage.setItem("bs:rdView",rd.z>1.05?"width":"page")}catch{}} /* (beta.12: the next manual opens the same way: whole page or page width) */rdReset();rd.open=false;if(window.Inspect3D)Inspect3D.setPaused(false);$("inspect").classList.remove("reading");$("reader").classList.remove("on");$("reader").setAttribute("aria-hidden","true");renderIspHints();sfx.back()}
 // Page 1 is the cover on its own; after that pages come in pairs like an open booklet.
 // Pages are decoded off the main thread before they're shown, and the next few are warmed up in the background, so turning stays smooth.
 const rdCache=new Map();
 // scans sized to the screen (like the magazine reader), not full resolution; blob:/data: pages pass through unchanged
-function rdSrc(u){return thumb(u,Math.min(innerHeight||1080,2048))}
-function rdImage(src){if(!src)return Promise.resolve(null);src=rdSrc(src);let p=rdCache.get(src);if(!p){const im=new Image();im.decoding="async";im.src=src;p=im.decode().then(()=>im,()=>im);rdCache.set(src,p);if(rdCache.size>24){const k=rdCache.keys().next().value;rdCache.delete(k)}}return p}
+function rdSrc(u,z){return thumb(u,Math.min(Math.round((innerHeight||1080)*Math.max(1,z||1)*(z>1?Math.min(2,devicePixelRatio||1):1)),z>1?3600:2048))} /* (beta.12: zoomed in, a bigger copy) */
+function rdImage(src,z){if(!src)return Promise.resolve(null);src=rdSrc(src,z);let p=rdCache.get(src);if(!p){const im=new Image();im.decoding="async";im.src=src;p=im.decode().then(()=>im,()=>im);rdCache.set(src,p);if(rdCache.size>24){const k=rdCache.keys().next().value;rdCache.delete(k)}}return p}
 function showSpread(anim){
   const L=$("rdLeft"),R=$("rdRight"),n=rd.pages.length;
-  const left=rd.i===0?null:rd.pages[rd.i],right=rd.i===0?rd.pages[0]:rd.pages[rd.i+1];
-  $("rdCount").textContent=rd.i===0?`Cover · ${n} pages`:`Pages ${rd.i+1}${right?"–"+(rd.i+2):""} of ${n}`;$("ispStep").textContent=$("rdCount").textContent;
+  const left=rd.one||rd.i===0?null:rd.pages[rd.i],right=rd.one?rd.pages[rd.i]:rd.i===0?rd.pages[0]:rd.pages[rd.i+1];
+  $("rdCount").textContent=rd.i===0?`Cover · ${n} pages`:rd.one?`Page ${rd.i+1} of ${n}`:`Pages ${rd.i+1}${right?"–"+(rd.i+2):""} of ${n}`;$("ispStep").textContent=$("rdCount").textContent;
+  $("rdBook").classList.toggle("one",!!rd.one);
   // show at once (the browser keeps the old picture until the new one is ready); pre-warm the neighbours in the background
-  L.hidden=!left;const lu=rdSrc(left),ru=rdSrc(right);if(left&&L.src!==lu)L.src=lu;R.hidden=!right;if(right&&R.src!==ru)R.src=ru;
+  // (beta.12) zoomed: the page drawn from a bigger copy once it has decoded, so small print stays sharp
+  L.hidden=!left;const lu=rdSrc(left),ru=rdSrc(right);if(left&&L.src!==lu&&!(rd.z>1&&L.dataset.for===left))L.src=lu;R.hidden=!right;if(right&&R.src!==ru&&!(rd.z>1&&R.dataset.for===right))R.src=ru;L.dataset.for=left||"";R.dataset.for=right||"";
+  if(rd.z>1){const z=rd.z,i0=rd.i;[[L,left],[R,right]].forEach(([el,u])=>{if(!u)return;const big=rdSrc(u,z);if(el.src===big)return;rdImage(u,z).then(()=>{if(rd.open&&rd.i===i0&&rd.z>1&&el.dataset.for===u)el.src=big})})}
   [L,R].forEach(x=>{x.classList.remove("flip-in");if(anim){void x.offsetWidth;x.classList.add("flip-in")}});
   for(let k=rd.i+2;k<Math.min(n,rd.i+5);k++)rdImage(rd.pages[k]);
   if(rd.i>=2)rdImage(rd.pages[rd.i-2]);
+  bsCtxSoon();
 }
-function rdTurn(d){const n=rd.pages.length;let i=rd.i===0?(d>0?1:0):rd.i+d*2;if(i<1)i=0;if(i>=n)return void play_("error");rd.i=i;showSpread(true);play_("page")}
+function rdTurn(d){const n=rd.pages.length;let i=rd.one?rd.i+d:rd.i===0?(d>0?1:0):rd.i+d*2;if(i<1)i=0;if(i>=n)return void play_("error");rd.i=i;rdKeep();if(rd.z>1)rdTop();showSpread(true);play_("page")}
+/* (beta.12) reading on a small screen (the Thor, a phone, the Steam Deck): one page at a time, a zoom that steps to the
+   page's full width and then closer, and moving around the zoomed page. Controller: L2 / R2 zoom, the right stick (or
+   the d-pad up / down) moves, X one page or two. Keyboard: + / - zoom, 0 back to the whole page, arrows up / down move,
+   P one page or two. Touch: pinch, a drag moves a zoomed page, a double tap zooms in there (and back out). The mouse:
+   double click, Ctrl + wheel zooms, the wheel moves. A zoomed page is redrawn sharp once the zoom settles. Each manual
+   opens on the page you left it at (this session) */
+rd.z=1;rd.px=0;rd.py=0;rd.pos=new Map();
+const rdSmall=()=>ANDROID?!(screen.width>=1100&&innerWidth>innerHeight):innerHeight<=820||innerWidth<1000;
+function rdKeep(){const g=curGame();if(g)rd.pos.set(g.id,rd.i)}
+function rdBase(){const L=$("rdLeft"),R=$("rdRight"),vis=[L,R].filter(x=>!x.hidden&&x.offsetWidth>0);return {w:vis.reduce((a,x)=>a+x.offsetWidth,0)+(vis.length>1?2:0),h:vis.length?Math.max(...vis.map(x=>x.offsetHeight)):0}}
+function rdFitW(){const b=rdBase();if(!b.w)return 1.6;const f=(innerWidth*.96)/b.w;return f<1.25?1.6:Math.min(4,f)}
+/* the page's own centre on the screen (the book isn't centred: room is kept under it for the title and the hints), and
+   how far it may move: zoomed in, its edges reach 24 px inside the screen, its bottom up to above the hint bar */
+const RD_EDGE=24,RD_FOOT=110;
+function rdCentre(){const bk=$("rdBook");return {cx:bk.offsetLeft+bk.offsetWidth/2,cy:bk.offsetTop+bk.offsetHeight/2}}
+function rdClamp(){const b=rdBase(),c=rdCentre(),w=b.w*rd.z,h=b.h*rd.z;
+  if(w<=innerWidth-2*RD_EDGE)rd.px=innerWidth/2-c.cx;else{const lo=innerWidth-RD_EDGE-(c.cx+w/2),hi=RD_EDGE-(c.cx-w/2);rd.px=Math.max(lo,Math.min(hi,rd.px))}
+  if(h<=innerHeight-RD_EDGE-RD_FOOT){if(rd.z>1)rd.py=(innerHeight-RD_FOOT+RD_EDGE)/2-c.cy}else{const lo=innerHeight-RD_FOOT-(c.cy+h/2),hi=RD_EDGE-(c.cy-h/2);rd.py=Math.max(lo,Math.min(hi,rd.py))}
+  if(rd.z<=1)rd.px=rd.py=0}
+function rdApply(){const bk=$("rdBook");bk.style.transform=rd.z>1||rd.px||rd.py?`translate(${Math.round(rd.px)}px,${Math.round(rd.py)}px) scale(${rd.z})`:"";bk.classList.toggle("zoomed",rd.z>1);$("reader").classList.toggle("zoomed",rd.z>1)}
+function rdTop(){const b=rdBase(),c=rdCentre();rd.py=RD_EDGE-(c.cy-b.h*rd.z/2);rd.px=0;rdClamp()} /* (the top of the page, as a page is read) */
+let rdSharpT=0;
+function rdZoomTo(z,cx,cy){const old=rd.z;z=Math.max(1,Math.min(4,z));if(z<1.03)z=1;if(Math.abs(z-old)<.005)return;
+  if(cx!=null){const c=rdCentre(),ox=cx-c.cx,oy=cy-c.cy;rd.px=ox-(ox-rd.px)*z/old;rd.py=oy-(oy-rd.py)*z/old} /* (the point under the finger stays put) */
+  rd.z=z;if(z===1)rd.px=rd.py=0;rdClamp();rdApply();clearTimeout(rdSharpT);rdSharpT=setTimeout(()=>{if(rd.open)showSpread(false)},220);if((old>1)!==(z>1))renderIspHints()} /* (the hints change only between zoomed and not: never rebuilt on every frame of a pinch) */
+/* a pinch or a two-finger pan: the page follows the fingers with no easing (it trailed behind them), eased again a moment after */
+function rdFollow(){const b=$("rdBook");b.classList.add("panning");clearTimeout(rdFollow.t);rdFollow.t=setTimeout(()=>b.classList.remove("panning"),160)}
+function rdStep(d){const steps=[1,rdFitW(),Math.min(4,rdFitW()*1.6)];let k=steps.findIndex(s=>s>rd.z+.02);if(d<0){k=-1;for(let j=steps.length-1;j>=0;j--)if(steps[j]<rd.z-.02){k=j;break}}
+  if(k<0)return void play_("error");const was=rd.z;rdZoomTo(steps[k]);if(was===1&&rd.z>1)rdTop(),rdApply();play_("tick")}
+function rdPan(dx,dy){if(rd.z<=1)return;rd.px+=dx;rd.py+=dy;rdClamp();rdApply()}
+function rdPages(one){if(one===rd.one)return;rd.one=one;
+  if(!one){rd.oneI=rd.i;if(rd.i>0&&rd.i%2===0)rd.i--}else if(rd.oneI!=null&&(rd.oneI===rd.i||rd.oneI===rd.i+1))rd.i=rd.oneI; /* (back to one page: the one you were reading, not the spread's left) */rd.z=1;rd.px=rd.py=0;rdApply();showSpread(true);renderIspHints();play_("tick")}
+function rdReset(){rd.z=1;rd.px=rd.py=0;rdApply()}
 function ispAdvance(){
   if(rd.open){closeReader();return}
   const g=curGame();if(g&&g.kind==="steam")return;
@@ -1878,7 +2179,7 @@ function ispBack(){
   if(window.Inspect3D)Inspect3D.setState(isp.state);
   sfx.back();renderIspHints();
 }
-function renderIspHints(){
+  function renderIspHints(){bsCtxSoon();
   const pad=inputMode==="pad",cart=$("inspect").classList.contains("cart"),flop=$("inspect").classList.contains("floppy");
   const g=curGame(),isPc=g&&g.kind==="steam";
   const steps=["Closed","Open",flop?"Floppy out":cart?"Cartridge out":"Disc out"];
@@ -1886,7 +2187,9 @@ function renderIspHints(){
   const box=!!(g&&window.Inspect3D&&Inspect3D.caseForm&&Inspect3D.caseForm((pickShelf()||{}).id)==="box"); // (a cardboard box opens its flap, beta issue 32)
   const next=isp.state===0?(box?"Open box":"Open case"):isp.state===1?(flop?"Take out floppy disk":cart?"Take out cartridge":"Take out disc"):"Hold to play";
   let items,acts;
-  if(rd.open){$("ispStep").textContent=$("rdCount").textContent||"Manual";items=[[pad?["L","R"]:["←","→"],"Turn page"],[pad?["x"]:["Space"],"Next page"],[pad?["o"]:["Esc"],"Put manual back"]];acts=[()=>rdTurn(1),()=>rdTurn(1),closeReader];
+  if(rd.open){$("ispStep").textContent=$("rdCount").textContent||"Manual";
+    /* (beta.12) zoom and one page or two: on the pad L2 / R2 and X, on the keyboard + / - and P; a finger pinches and double taps */
+    const tch=ANDROID&&!pad;items=[[pad?["L","R"]:["←","→"],"Turn page"],[pad?["L2","R2"]:tch?[]:["+","−"],tch?"Pinch or double tap to zoom":rd.z>1?"Zoom · move with "+(pad?"R":"↑ ↓"):"Zoom"],[pad?["sq"]:tch?[]:["P"],rd.one?"Two pages":"One page"],[pad?["o"]:["Esc"],"Put manual back"]];acts=[()=>rdTurn(1),()=>rdStep(1),()=>rdPages(!rd.one),closeReader];
     if(hasManual(curGame())){if(fixOn()){items=[[pad?["tri"]:["W"],"Wrong game: find the right one"],[pad?["sq"]:["R"],"Repair it (cover, pages)"],[pad?["o"]:["Esc"],"Cancel"]];acts=[wrongManual,repairManual,fixCancel]}
       else{items.push([pad?["tri"]:["W"],"Fix manual…"]);acts.push(wrongManual)}}}
   else{items=[[pad?["L","R"]:["←","→"],ispSpins()?"Spin":"Next side"],[pad?["L2","R2"]:["+","−"],"Zoom"],[pad?["tri"]:["F"],"Turn over"],...(isPc?[]:[[pad?["x"]:["Enter"],next]]),[pad?["o"]:["Esc"],isp.state?"Put back":"Close"]];acts=[()=>{ispTurn(90,0,true);ispSnap()},()=>ispZoom(1),()=>ispFlip(),...(isPc?[]:[ispAdvance]),ispBack];
@@ -1901,11 +2204,15 @@ addEventListener("keyup",e=>{if(e.key==="Enter"){holdEnd(false);musHoldEnd(false
 function inspectKey(e){
   const k=e.key;setInput("kbd");let handled=true;
   if(rd.open){
-    if(k==="ArrowRight"||k==="PageDown"||k===" ")rdTurn(1);else if(k==="ArrowLeft"||k==="PageUp")rdTurn(-1);
+    if(e.shiftKey&&rd.z>1&&(k==="ArrowRight"||k==="ArrowLeft"))rdPan(k==="ArrowRight"?-innerWidth*.18:innerWidth*.18,0); /* (beta.12: Shift + ← / → move a zoomed page sideways) */
+    else if(k==="ArrowRight"||k==="PageDown"||k===" ")rdTurn(1);else if(k==="ArrowLeft"||k==="PageUp")rdTurn(-1);
     else if((k==="Escape"||k==="Backspace")&&fixOn()){if(!e.repeat)fixCancel()} // (beta.9: the fix menu first)
     else if((k==="r"||k==="R")&&fixOn()){if(!e.repeat)repairManual()}
     else if(k==="Escape"||k==="Backspace"||k==="Enter"||k==="m"||k==="M"){if(!e.repeat)closeReader()}
-    else if(k==="Home"){rd.i=0;showSpread(true)}else if(k==="w"||k==="W"){if(!e.repeat)wrongManual()}else handled=false;
+    else if(k==="Home"){rd.i=0;showSpread(true)}else if(k==="w"||k==="W"){if(!e.repeat)wrongManual()}
+    else if(k==="+"||k==="="){rdStep(1)}else if(k==="-"||k==="_"){rdStep(-1)}else if(k==="0"){rdReset();showSpread(false);renderIspHints()} /* (beta.12) zoom */
+    else if(k==="ArrowUp"&&rd.z>1)rdPan(0,innerHeight*.18);else if(k==="ArrowDown"&&rd.z>1)rdPan(0,-innerHeight*.18);
+    else if(k==="p"||k==="P"){if(!e.repeat)rdPages(!rd.one)}else handled=false;
     if(handled)e.preventDefault();return;
   }
   if(k==="+"||k==="="||k==="PageUp")ispZoom(1);else if(k==="-"||k==="_"||k==="PageDown")ispZoom(-1);
@@ -1921,9 +2228,26 @@ function inspectKey(e){
 }
 (function(){
   const el=$("inspect");
-  el.addEventListener("pointerdown",e=>{if(mode!=="inspect"||e.target.closest(".isp-hints"))return;if(rd.open){isp.drag={x:e.clientX,y:e.clientY,moved:false};return}if(isp.state===2)holdBegin();isp.drag={x:e.clientX,y:e.clientY,moved:false};el.classList.add("dragging")});
-  addEventListener("pointermove",e=>{if(!isp.drag){if(mode==="inspect"&&window.Inspect3D&&Inspect3D.checkHover)Inspect3D.checkHover(e.clientX,e.clientY);return}const dx=e.clientX-isp.drag.x,dy=e.clientY-isp.drag.y;if(Math.abs(dx)+Math.abs(dy)>4){isp.drag.moved=true;holdEnd(true)}if(isp.tz>1&&e.shiftKey)ispPan(dx,dy);else ispTurn(dx*.22,-dy*.16);isp.drag.x=e.clientX;isp.drag.y=e.clientY});
-  addEventListener("pointerup",e=>{if(!isp.drag)return;const click=!isp.drag.moved;isp.drag=null;el.classList.remove("dragging");if(!click&&!rd.open&&isp.tz<=1)ispSnap();const wasHolding=!!holdT;holdEnd(false);if(click&&mode==="inspect"&&!wasHolding){if(rd.open)rdTurn(e.clientX<innerWidth/2?-1:1);else if(window.Inspect3D&&Inspect3D.hitBooklet&&Inspect3D.hitBooklet(e.clientX,e.clientY))openReader();else ispAdvance()}});
+  el.addEventListener("pointerdown",e=>{if(mode!=="inspect"||e.target.closest(".isp-hints"))return;if(window.BS_PINCH&&BS_PINCH.active())return; /* (beta.12: a second finger is a pinch, not a drag or a tap) */if(rd.open){isp.drag={x:e.clientX,y:e.clientY,moved:false};return}if(isp.state===2)holdBegin();isp.drag={x:e.clientX,y:e.clientY,moved:false};el.classList.add("dragging")});
+  addEventListener("pointermove",e=>{if(!isp.drag){if(mode==="inspect"&&window.Inspect3D&&Inspect3D.checkHover)Inspect3D.checkHover(e.clientX,e.clientY);return}if(window.BS_PINCH&&BS_PINCH.active())return; /* ((T)rustyShelf: the real cases light up under the mouse) */const dx=e.clientX-isp.drag.x,dy=e.clientY-isp.drag.y;if(Math.abs(dx)+Math.abs(dy)>4){isp.drag.moved=true;holdEnd(true)}if(rd.open){if(rd.z>1){$("rdBook").classList.add("panning");rdPan(dx,dy)}isp.drag.x=e.clientX;isp.drag.y=e.clientY;return} /* (beta.12: a zoomed page follows the finger / mouse) */if(isp.tz>1&&e.shiftKey)ispPan(dx,dy);else ispTurn(dx*.22,-dy*.16);isp.drag.x=e.clientX;isp.drag.y=e.clientY});
+  addEventListener("pointerup",e=>{if(!isp.drag)return;const click=!isp.drag.moved;isp.drag=null;el.classList.remove("dragging");$("rdBook").classList.remove("panning");if(!click&&!rd.open&&isp.tz<=1)ispSnap();const wasHolding=!!holdT;holdEnd(false);if(click&&mode==="inspect"&&!wasHolding){if(rd.open)rdTap(e);else if(ispTapsManual(e))openReader();else if(window.Inspect3D&&Inspect3D.hitBooklet&&Inspect3D.hitBooklet(e.clientX,e.clientY))openReader();else ispAdvance()}}); /* ((T)rustyShelf) a click on the booklet in the real case opens it too */
+  /* (beta.12: Thor, phones, Steam Deck) a finger on the manual in the open case opens it to read; on the disc, or anywhere
+     else, the next step as before (the disc comes out). Only for touch (and on Linux any tap: Steam's Game Mode can turn
+     touches into mouse clicks); a Windows click is unchanged */
+  function ispTapsManual(e){const g=curGame();if(isp.state<1||!g||g.kind!=="rom")return false;
+    const lin=!!((window.bsPlatform&&bsPlatform.os==="linux")||(api.platform&&api.platform.os==="linux"));if(e.pointerType!=="touch"&&!(lin&&e.pointerType==="mouse"))return false;
+    if(window.Inspect3D&&Inspect3D.isActive()&&Inspect3D.hitAt)return Inspect3D.hitAt(e.clientX,e.clientY)==="manual";
+    const el=document.elementFromPoint(e.clientX,e.clientY);return !!(el&&el.closest(".isp-manual")&&!el.closest(".isp-disc"))}
+  /* (beta.12) the reader: a tap at a side turns the page (not zoomed in); a double tap or double click zooms in there, and
+     back out. The single tap waits a moment so a double tap doesn't also turn the page */
+  let tapT=0,tapAt=0,tapX=0,tapY=0;
+  function rdTap(e){const t=performance.now(),x=e.clientX,y=e.clientY;
+    if(e.pointerType==="mouse"){if(rd.z<=1)rdTurn(x<innerWidth/2?-1:1);return} /* (a mouse click turns at once, as before: quick clicks leaf through; the mouse zooms with Ctrl + wheel or + / -) */
+    if(t-tapAt<300&&Math.abs(x-tapX)<40&&Math.abs(y-tapY)<40){clearTimeout(tapT);tapAt=0;if(rd.z>1){rdReset();showSpread(false);renderIspHints()}else{const was=rd.z;rdZoomTo(rdFitW(),x,y);if(was===1&&rd.z>1)rdApply()}play_("tick");return}
+    tapAt=t;tapX=x;tapY=y;clearTimeout(tapT);tapT=setTimeout(()=>{if(rd.open&&rd.z<=1)rdTurn(x<innerWidth/2?-1:1)},260)}
+  el.addEventListener("wheel",e=>{if(mode!=="inspect"||!rd.open)return;e.preventDefault();e.stopPropagation(); /* (the page-wide wheel handler would turn the page a second time) */if(e.ctrlKey){rdZoomTo(rd.z*(e.deltaY<0?1.15:1/1.15),e.clientX,e.clientY);return}if(rd.z>1)rdPan(-e.deltaX,-e.deltaY);else{const t=performance.now(); /* (a touchpad's many small steps add up to a turn, as one mouse notch does) */
+      if(t-(rd.wAt||0)>400||Math.sign(e.deltaY)!==Math.sign(rd.wAcc||0))rd.wAcc=0;rd.wAt=t;rd.wAcc=(rd.wAcc||0)+e.deltaY;
+      if(Math.abs(rd.wAcc)>=40&&t-(rd.wheelAt||0)>350){rd.wheelAt=t;rdTurn(rd.wAcc>0?1:-1);rd.wAcc=0}}},{passive:false});
 })();
 
 // Freeze watch (shelf side): a frame that takes over a quarter second is logged with what was on screen, so a
@@ -1932,13 +2256,10 @@ try{let lastLong=0;new PerformanceObserver(l=>{for(const e of l.getEntries()){if
 addEventListener("error",e=>{try{api.log&&api.log(`error: ${e.message} @${(e.filename||"").split("/").pop()}:${e.lineno}`)}catch{}});
 addEventListener("unhandledrejection",e=>{try{api.log&&api.log(`rejection: ${e.reason&&(e.reason.stack||e.reason.message)||e.reason}`)}catch{}});
 /* ---------- insert animation: case opens, disc goes into the drive ---------- */
-const MEDIA={gc:{kind:"disc",size:.62,drive:"top"},wii:{kind:"disc",size:.86,drive:"front"},wiiu:{kind:"disc",size:.84,drive:"front"},psp:{kind:"umd",size:.66,drive:"hatch"},sw:{kind:"cart",size:.5,drive:"slot"},sw2:{kind:"cart",size:.5,drive:"slot"},n3ds:{kind:"cart",size:.29,drive:"slot"},ps3:{kind:"disc",size:.78,drive:"front"},ps4:{kind:"disc",size:.78,drive:"front"},ps5:{kind:"disc",size:.78,drive:"front"},x360:{kind:"disc",size:.8,drive:"tray"},ps2:{kind:"disc",size:.8,drive:"tray"}};
+const MEDIA={gc:{kind:"disc",size:.593,drive:"top"},wii:{kind:"disc",size:.889,drive:"front"},wiiu:{kind:"disc",size:.889,drive:"front"},psp:{kind:"umd",size:.606,drive:"hatch"},sw:{kind:"cart",size:.5,drive:"slot"},sw2:{kind:"cart",size:.5,drive:"slot"},n3ds:{kind:"cart",size:.29,drive:"slot"},ps3:{kind:"disc",size:.889,drive:"front"},ps4:{kind:"disc",size:.889,drive:"front"},ps5:{kind:"disc",size:.889,drive:"front"},x360:{kind:"disc",size:.889,drive:"tray"},ps2:{kind:"disc",size:.889,drive:"tray"}}; // (beta.14) discs at real size: 120 mm in a 135 mm case is .889, a GameCube's 80 mm .593, a UMD's 60 mm in the 99 mm PSP case .606 (Inspect and the museum size cards and cartridges in mm, inspect3d.js CASES)
 if(window.BS_SYSTEMS_EXTRA)Object.assign(MEDIA,BS_SYSTEMS_EXTRA.media||{});
-// (upstream beta.11) what a console's games come on, in words: DOS games on a floppy disk, cartridges, the PSP's UMD, or a disc
+// (beta.11) what a console's games come on, in words: DOS games on a floppy disk, cartridges, the PSP's UMD, or a disc
 function mediaWord(id){const m=MEDIA[id]||{};return m.form==="floppy"?"Floppy disk":m.kind==="cart"?"Cartridge":id==="psp"?"UMD":"Disc"}
-const lcWord=w=>w==="UMD"?w:String(w).toLowerCase(); /* (upstream beta.12) in a sentence: "the cartridge", but "the UMD" */
-/* (upstream beta.12) "bs-ctx": what the top screen shows changed (Details, a manual): the Thor's bottom screen asks again (Android only) */
-function bsCtxSoon(){if(!ANDROID)return;clearTimeout(bsCtxSoon.t);bsCtxSoon.t=setTimeout(()=>dispatchEvent(new Event("bs-ctx")),90)}
 const DECK={front:"frontslot",tray:"trayload",hatch:"hatchload"};
 let insertT=null,insertSeatAt=0,slideEndAt=0;const INSERT_3D=false;
 // Every console boots on its own full-screen slide (see bootslide.css). The old disc-into-the-console animation (runInsert below)
@@ -1963,7 +2284,7 @@ function runSlide(s,g,done,hideAfter){
   lastGoAt=performance.now();play_("go");setTimeout(()=>play_("boot"),700);rumble(.4,.25,90);
   slideEndAt=performance.now()+(reduced()?600:4000); // the line is full here: the boot sound fades out with it
   clearTimeout(insertT);insertT=setTimeout(()=>{if(hideAfter)hideInsert();if(done)done()},reduced()?300:2200);
-  insertSeatAt=performance.now()+(reduced()?250:500); // the emulator starts right away under the slide; (T)rustyShelf keeps the slide up a fixed ~4 s so the line fills
+  insertSeatAt=performance.now()+(reduced()||ANDROID?250:500); // the emulator starts right away under the slide; (T)rustyShelf keeps the slide up a fixed ~4 s so the line fills
 }
 function runInsert(s,g,done,hideAfter){
   if(!INSERT_3D){runSlide(s,g,done,hideAfter);return}
@@ -2087,7 +2408,7 @@ async function offerInstall(g){
     options:[{value:"install",label:"Install",detail:"from Epic Games"},{value:"later",label:"Not now",detail:""}]});
   if(v!=="install")return;
   try{await api.epicInstallGame(g.id);play_("toast");toast(`Installing ${g.title}… It's ready to play when it's done.`)}catch(e){play_("error");toast(String(e&&e.message||e))}}
-async function launchNow(g,underInsert){if(g&&g.installed===false){offerInstall(g);return}if(PV){pvStop();pvBackStop()} /* (beta.7: no preview over a starting game) */try{api.log&&api.log(`launch: ${g&&g.title} (last input: ${typeof inputMode!=="undefined"?inputMode:"?"}, screen: ${mode}${smoothTest.on?", during the smoothness test":""})`)}catch{}
+async function launchNow(g,underInsert){if(g&&g.installed===false){offerInstall(g);return}padAtSteam=false; /* (beta.12) only the Steam launch below sets it: an unwatched Steam game's flag must not fire after a later Epic / EA game */if(PV){pvStop();pvBackStop()} /* (beta.7: no preview over a starting game) */try{api.log&&api.log(`launch: ${g&&g.title} (last input: ${typeof inputMode!=="undefined"?inputMode:"?"}, screen: ${mode}${smoothTest.on?", during the smoothness test":""})`)}catch{}
   if(smoothTest.on)return; // nothing starts while the smoothness test runs
   // (Switch 2 started from somewhere other than Play, e.g. the museum: which build first)
   if(needsBuild(g,g._sh||shelfFor(g))&&!underInsert){const exe=await pickBuild(g);if(exe==null)return;nextBuild={id:g.id,exe}}
@@ -2101,13 +2422,14 @@ async function launchNow(g,underInsert){if(g&&g.installed===false){offerInstall(
       clearTimeout(launchTimer);launchTimer=setTimeout(()=>note(["Running through the "+L+". Press ",{b:btnWord("back")}," or ",{b:"Esc"}," to return to the shelf."]),1800);return}
     if(g.kind==="steam"&&g.source&&g.source!=="steam"){runningKind="app";showLaunch(g.source==="quiver"?"Starting from Quiver":g.source==="gog"?"Starting from GOG":g.source==="epic"?"Starting from Epic Games":"Starting",g.title,g.title);await wait(650);if(mode!=="launch"||!launchCtx||launchCtx.g!==g)return;const r=await api.launchPc(g.id);sendHomeMeta(g);if(r&&r.notice)setTimeout(()=>toast(r.notice),2500);if(api.historyTouch)api.historyTouch(g.id).catch(()=>{});
       if(r&&r.cover){const bar=$("launch").querySelector(".l-bar i");bar.style.animation="none";void bar.offsetWidth;bar.style.animation=`load ${Math.min(r.cover,8)}s cubic-bezier(.5,0,.2,1) forwards`}}
-    else if(g.kind==="steam"){showLaunch("Starting through Steam",g.title,`steam://rungameid/${g.appid}`);await wait(650);if(mode!=="launch"||!launchCtx||launchCtx.g!==g)return; /* backed out during the fade */const r=await api.launchSteam(g.appid);if(api.historyTouch)api.historyTouch(g.id).catch(()=>{});if(r&&r.watching){watchStarted(g,r,"Steam");return} /* (beta.12: Seamless play watches it) */
+    else if(g.kind==="steam"){showLaunch("Starting through Steam",g.title,`steam://rungameid/${g.appid}`);await wait(650);if(mode!=="launch"||!launchCtx||launchCtx.g!==g)return; /* backed out during the fade */padAtSteam=inputMode==="pad"||!!window.__padAtSteamTest;const r=await api.launchSteam(g.appid);if(api.historyTouch)api.historyTouch(g.id).catch(()=>{});if(r&&r.watching){watchStarted(g,r,"Steam");return} /* (beta.12: Seamless play watches it) */
       clearTimeout(launchTimer);launchTimer=setTimeout(()=>note(["Running through Steam. Press ",{b:btnWord("back")}," or ",{b:"Esc"}," to return to the shelf."]),1800);return}
     else if(g.kind==="app"){showLaunch("Opening app",g.title,quote(g.path));await wait(650);const r=await api.launchApp(g.appId,g.link);sendHomeMeta(g);if(r&&r.cover){const bar=$("launch").querySelector(".l-bar i");bar.style.animation="none";void bar.offsetWidth;bar.style.animation=`load ${Math.min(r.cover,8)}s cubic-bezier(.5,0,.2,1) forwards`}}
     else if(g.kind==="emulator"){showLaunch(`Opening ${s.emulatorName}`,"Emulator settings",quote(s.emulator));await wait(650);await api.launchEmulator(s.id)}
-    else{showLaunch(`Starting ${s.emulatorName}`,g.title,`${quote(emu||s.emulator)} ${argsPreview(s.gameArgs,g.file)}`);await wait(underInsert?Math.max(650,insertSeatAt-performance.now()):650);launchCloud=!!(g.romm&&g.romm.cloud);let r;try{r=await (emu?api.launchGame(s.id,g.file,emu):api.launchGame(s.id,g.file))}finally{launchCloud=false}sendHomeMeta(g); /* (upstream beta.12) launchCloud: a RomM game downloading first, B stops it */if(underInsert){clearTimeout(insertT);insProgress(r&&r.cover)} /* the insert screen stays, with a progress line, until the game's window is up */if(r&&r.cover){const bar=$("launch").querySelector(".l-bar i");bar.style.animation="none";void bar.offsetWidth;bar.style.animation=`load ${r.cover}s linear forwards`}}
+    else{showLaunch(`Starting ${s.emulatorName}`,g.title,`${quote(emu||s.emulator)} ${argsPreview(s.gameArgs,g.file)}`);await wait(ANDROID?(underInsert?Math.max(260,insertSeatAt-performance.now()):260):underInsert?Math.max(650,insertSeatAt-performance.now()):650); /* (beta.12, Android: the emulator covers the screen as it starts, so the slide isn't waited on: about 0.4 s sooner into every game) */launchCloud=!!(g.romm&&g.romm.cloud);let r;try{r=await (emu?api.launchGame(s.id,g.file,emu):api.launchGame(s.id,g.file))}finally{launchCloud=false}sendHomeMeta(g); /* (beta.12) launchCloud: a RomM game downloading first, B stops it */if(underInsert){clearTimeout(insertT);insProgress(r&&r.cover)} /* the insert screen stays, with a progress line, until the game's window is up */if(r&&r.cover){const bar=$("launch").querySelector(".l-bar i");bar.style.animation="none";void bar.offsetWidth;bar.style.animation=`load ${r.cover}s linear forwards`}}
     if(runningKind==="error")return;
-    clearTimeout(launchTimer);launchTimer=setTimeout(()=>note(cfgInfo&&cfgInfo.config.ui.homeMenu===false?"Playing · close the game to come back here":`Playing · press ${padWord("guide")} for the Home menu`),1800);
+    /* (beta.12) Linux / Steam Deck has no Home menu (the Steam button is Steam's): it says the hold that closes the game (main/linuxpad.js) */
+    clearTimeout(launchTimer);launchTimer=setTimeout(()=>note(window.bsPlatform&&bsPlatform.os==="linux"?`Playing · to come back here, hold ${padWord("view")} + ${padWord("menu")} for a moment`:cfgInfo&&cfgInfo.config.ui.homeMenu===false?"Playing · close the game to come back here":`Playing · press ${padWord("guide")} for the Home menu`),1800);
   }catch(err){clearTimeout(insertT);clearTimeout(launchTimer);hideInsert();note([String(err&&err.message||err)," ",{br:1},"Press ",{b:btnWord("back")}," or ",{b:"Esc"}," to go back."],true);runningKind="error"}
 }
 // (upstream beta.12) Seamless play: a Steam or store game the shelf watches (main/gamewatch.js). The starting screen stays up
@@ -2134,8 +2456,8 @@ function musLaunchFrom(){const c=window.Museum&&Museum.current&&Museum.current()
 function musLaunchBack(){const m=musLaunch;musLaunch=null;if(!m||mode!=="browse")return;setTimeout(()=>{if(mode==="browse"&&!sysBusy()){musOpenSel=m.game||null;openMuseum(m.row||undefined)}},0)}
 // library updates that arrive while you're playing / in the museum / Inspect wait here and are applied back on the shelf
 // (beta.10) libLater: a library change that came in mid-scroll ({msgs, rk, n0, watch}); its notes are said once its refresh is applied
-let pendingLib=null,pendingRefresh=false,libLater=null;
-setInterval(()=>{if((pendingRefresh||pendingLib||libLater)&&mode==="browse"&&performance.now()-returnAt>2500&&!sysBusy()&&!(window.BS_BUSY&&BS_BUSY())&&performance.now()-lastInputAt>800){const lib=pendingLib,L=libLater,need=pendingRefresh||!!lib;pendingLib=null;pendingRefresh=false;libLater=null;const r=need?refresh(true,lib||undefined):null;if(L){L.msgs.forEach(m=>toast(m));if(L.rk)toastDone(L.rk);Promise.resolve(r).then(()=>libAfter(L.n0,L.watch))}}},700);
+let pendingLib=null,pendingRefresh=false,libLater=null,reshelfWanted=false;
+setInterval(()=>{if((pendingRefresh||pendingLib||libLater)&&mode==="browse"&&performance.now()-returnAt>2500&&!sysBusy()&&!(window.BS_BUSY&&BS_BUSY())&&performance.now()-lastInputAt>800){const lib=pendingLib,L=libLater,again=pendingRefresh,need=again||!!lib;pendingLib=null;pendingRefresh=false;libLater=null;const r=need?refresh(true,again?undefined:lib||undefined):null; /* (beta.12: a rescan asked for wins over an older library waiting here) */if(L){L.msgs.forEach(m=>toast(m));if(L.rk)toastDone(L.rk);Promise.resolve(r).then(()=>libAfter(L.n0,L.watch))}}},700);
 // Back to the shelf: the shelf is put in place *under* a plain black cover (no zoom, no fade of the heavy scene), its
 // covers are decoded, and only then the black cover fades away — one light layer fading, so no stutter or half-drawn frame.
 // Quitting from the Home menu / quit combo starts this while the emulator is still closing (run:quitting).
@@ -2159,12 +2481,21 @@ api.onRunAside&&api.onRunAside(on=>{document.body.classList.toggle("aside",on);i
 // cover still up 3 s after the game ended, and an exit outside "launch" mode still takes the black layers away
 let returnWatch=0;
 function clearReturnCover(why){const was=["launching","returning"].filter(c=>app.classList.contains(c));document.body.classList.remove("aside");app.classList.remove("returning","launching");returnPrep=false;$("launch").style.background="";if(was.length&&api.log)api.log(`return: cleared the black cover (${why}; was ${was.join("+")}, mode ${mode}, page ${document.visibilityState})`)}
-api.onExited(async info=>{uiCrumb("Back from the game");if(window.Sound&&Sound.nextSong)Sound.nextSong("game");
+/* (beta.12, Windows) back from a Steam game played on a controller that (T)rustyShelf no longer sees: Steam keeps a Switch or
+   PlayStation pad it took over (Steam Input) after its game, so (T)rustyShelf can't read it. A card says so, with Close Steam
+   (which lets it go) and the lasting fix in Steam's settings; keyboard, mouse or touch work it */
+let padAtSteam=false;
+function steamPadCheck(){if(ANDROID||!padAtSteam)return;padAtSteam=false;setTimeout(()=>{const L=safe(()=>navigator.getGamepads())||[];if([...L].some(p=>p&&p.connected))return;
+  noteShow({kick:"Controller",title:"Steam is still holding your controller",sub:"Steam took over your controller for its game and keeps it while Steam is open, so (T)rustyShelf can't read it. Closing Steam gives it back. For good: in Steam, Settings → Controller, turn off Steam Input for Switch and PlayStation controllers.",
+    primary:["Close Steam",()=>{if(api.steamExit)api.steamExit().then(()=>toast("Closing Steam: your controller comes back in a moment")).catch(()=>toast("Couldn't close Steam: close it from the taskbar"))}],secondary:["Not now",null]})},6000)}
+api.onExited(async info=>{uiCrumb("Back from the game");if(info&&info.watched)steamPadCheck();if(window.Sound&&Sound.nextSong)Sound.nextSong("game");
   clearTimeout(returnWatch);returnWatch=setTimeout(()=>{if(mode!=="launch"&&(app.classList.contains("returning")||app.classList.contains("launching")||document.body.classList.contains("aside")))clearReturnCover("watchdog, 3 s after the game ended")},3000);
   if(mode!=="launch"){if(!(info&&info.code===-1))clearReturnCover("game ended outside launch mode");return}
   if(info&&info.code===-1){clearTimeout(insertT);clearTimeout(launchTimer);hideInsert();note([`Couldn't start: ${info.error||"unknown error"}. `,{br:1},"Press ",{b:btnWord("back")}," or ",{b:"Esc"}," to go back."],true);runningKind="error";return}
   // (1.82) the emulator closed by itself within seconds: say which, instead of quietly returning to the shelf
   if(info&&info.quick){const e=info.emulatorName||"The emulator";clearTimeout(insertT);clearTimeout(launchTimer);hideInsert();
+    /* (beta.12, Linux) a Flatpak emulator and a game on an SD card / USB drive: Flatpak keeps it out until allowed */
+    if(info.flatpakFix){note([`${e} closed right away${info.code?` (code ${info.code})`:""}. `,{br:1},`${e} is a Flatpak, and Flatpak apps can't open games on an SD card or USB drive until they're allowed. In a terminal (Desktop Mode), run once: `,{br:1},{b:info.flatpakFix},{br:1},"Press ",{b:btnWord("back")}," or ",{b:"Esc"}," to go back."],true);runningKind="error";return}
     note([`${e} closed right away${info.code?` (code ${info.code})`:""}. `,{br:1},`Open ${e} on its own to check its setup: a missing BIOS, keys or firmware is the usual cause. `,{br:1},"Press ",{b:btnWord("back")}," or ",{b:"Esc"}," to go back."],true);runningKind="error";return}
   document.body.classList.remove("aside");clearTimeout(returnUndo);prepReturn();endLaunch();returnAt=performance.now();
   // the window has just been shown again: let it paint the shelf a few times behind the cover, then reveal it
@@ -2222,17 +2553,22 @@ function iconNext(){
   const go=()=>{if(!revealedAt||performance.now()-revealedAt<2000||mode==="launch"){setTimeout(iconNext,500);return} /* not while the shelf is still coming in */
     const j=iconQ.shift();if(!j){iconRun=false;return}
     if(j.g.art.front){iconNext();return}
-    Covers.iconFront(j.style,j.g,j.g.art.icon).then(url=>{if(url){j.g.art.front=url;const i=cur()&&cur().items.indexOf(j.g);if(i>=0&&slots[i]&&slots[i].img)slots[i].img.src=url}}).finally(()=>setTimeout(iconNext,60))};
+    Covers.iconFront(j.style,j.g,j.g.art.icon).then(url=>{if(url){j.g.art.front=url;j.g.art.madeFromIcon=true;const i=cur()&&cur().items.indexOf(j.g);if(i>=0&&slots[i]&&slots[i].img)slots[i].img.src=url}}).finally(()=>setTimeout(iconNext,60))};
   window.requestIdleCallback?requestIdleCallback(go,{timeout:1500}):setTimeout(go,50)}
 /* ---------- RetroAchievements ---------- */
-const RA={on:false,systems:[],shelf:{},game:new Map(),profile:null};
+const RA={on:false,systems:[],shelf:{},game:new Map(),profile:null,x360:false,ps3:false};
+/* (beta.14) Xbox 360 games show Xenia's achievements, PS3 games RPCS3's trophies, in the same row and list (no account) */
+const achLocal=s=>!!s&&((s.id==="x360"&&RA.x360)||(s.id==="ps3"&&RA.ps3));
+const achSrc=s=>s&&s.id==="x360"?"Xenia":s&&s.id==="ps3"?"RPCS3":s&&s.kind==="steam"?"Steam":"RetroAchievements"; /* ((T)rustyShelf: a Steam game's own) */
+const achNone=s=>s&&(s.id==="x360"||s.id==="ps3")?`${achSrc(s)} has none for this game yet: they show once you've played it in ${achSrc(s)}.`:"RetroAchievements has no set for this game (or its name didn't match one).";
+const achPts=p=>p&&p.unit==="G"?`${p.pointsEarned} / ${p.points} G`:p&&p.unit==="trophy"?p.grades:`${p.pointsEarned} / ${p.points} points`;
 async function raInit(){
-  try{const e=await api.raEnabled();RA.on=!!(e&&e.enabled);RA.systems=e&&e.systems||[]}catch{RA.on=false}
+  try{const e=await api.raEnabled();RA.on=!!(e&&e.enabled);RA.systems=e&&e.systems||[];RA.x360=!!(e&&e.x360);RA.ps3=!!(e&&e.ps3)}catch{RA.on=false}
   const pts=$("raPts");if(!RA.on){pts.hidden=true;return}
   try{RA.profile=await api.raProfile();if(RA.profile){pts.innerHTML="";if(RA.profile.pic){const im=new Image();im.src=RA.profile.pic;im.alt="";pts.append(im)}const b=document.createElement("b");b.textContent=RA.profile.points.toLocaleString()+" pts";pts.append(b,document.createTextNode(" · "+RA.profile.user));pts.hidden=false}}catch{}
   raShelfLoad();
 }
-function raHas(s){return RA.on&&s&&RA.systems.includes(s.id)}
+function raHas(s){return !!s&&((RA.on&&RA.systems.includes(s.id))||achLocal(s))}
 async function raShelfLoad(){
   const busy=raShelfLoad.busy||(raShelfLoad.busy=new Set()),s=cur();if(!raHas(s)||RA.shelf[s.id]||busy.has(s.id))return; // busy: the quick menu, a shelf switch and refresh() can all ask at once; one request is enough
   busy.add(s.id);try{RA.shelf[s.id]=await api.raShelf(s.id,s.games.filter(g=>g.kind==="rom").map(g=>g.title))||{};if(cur()===s)updateInfo()}catch(e){console.warn("RA shelf",e)}finally{busy.delete(s.id)}
@@ -2240,7 +2576,7 @@ async function raShelfLoad(){
 function raFor(g){const s=shelfFor(g);if(!raHas(s)||!g||g.kind!=="rom")return null;const m=RA.shelf[s.id];return m?m[g.title]||null:null}
 // The row is there for every game on a shelf RetroAchievements covers: loading, the error (with Try again), no set, or progress
 function raRow(state,title,sub,btn){const box=$("dAch");box.hidden=false;box.dataset.state=state;$("dAchTitle").textContent=title;$("dAchSub").textContent=sub;
-  const b=$("dAchBtn");b.hidden=!btn;if(btn)b.textContent=btn;if(state!=="ok"){$("dRing").style.setProperty("--p",0);$("dRingTxt").textContent=state==="load"?"…":state==="err"?"!":"–"}if(mode==="details")renderHints()}
+  const b=$("dAchBtn");b.hidden=!btn;if(btn)b.textContent=btn;if(state!=="ok"){$("dRing").style.setProperty("--p",0);$("dRingTxt").textContent=state==="load"?"…":state==="err"?"!":"–"}if(mode==="details"){renderHints();if(DV2)dvAchPaint(curGame())}}
 // ((T)rustyShelf, its discussions #22) a Steam game's achievements, read from what Steam keeps on this PC (main/pcach.js):
 // the same row and list as RetroAchievements, without points. Nothing shows for a game Steam has no achievements cached for.
 const steamAppOf=g=>g&&g.kind==="steam"&&(!g.source||g.source==="steam")?String(g.appid||(/^steam-(\d+)$/.exec(String(g.id||""))||[])[1]||""):"";
@@ -2250,72 +2586,114 @@ async function pcAchDetails(g,force){const box=$("dAch");const p=await pcAch(g,f
   box.dataset.state="ok";$("dAchBtn").hidden=false;$("dAchBtn").textContent="See all";const pct=Math.round(100*p.earned/p.total);
   $("dRing").style.setProperty("--p",pct);$("dRingTxt").textContent=pct+"%";$("dAchTitle").textContent=p.earned===p.total?"Completed":"Achievements";
   $("dAchSub").textContent=`${p.earned} of ${p.total} unlocked · ${p.source||"Steam"}`;box.hidden=false;
-  if(DV2&&dv.secs.ach){dv.secs.ach.hidden=false;const t=dv.nav&&dv.nav.querySelector('.dv-t[data-s="ach"]');if(t)t.hidden=false;const e=$("dvAchSrc");if(e)e.textContent=" · "+(p.source||"Steam")} /* (the new Details page: its Achievements section, shown now they're in) */
+  if(DV2&&dv.nav)dvFill(g); /* (the new Details page: its Achievements tab, shown now they're in) */
   if(mode==="details")renderHints()}
 async function raDetails(g,force){
   const box=$("dAch");box.hidden=true;if(isPcAch(g))return pcAchDetails(g,force);const s=shelfFor(g);if(!raHas(s)||!g||g.kind!=="rom")return;
   const key=s.id+"|"+g.title;let p=force?undefined:RA.game.get(key);
-  if(p===undefined){raRow("load","Achievements","Loading from RetroAchievements…");
-    try{p=await api.raProgress(s.id,g.title,!!force);RA.game.set(key,p||false)}catch(e){console.warn("RA",e);if(curGame()===g)raRow("err","Achievements didn't load",e&&e.message||"RetroAchievements didn't answer.","Try again");return}}
+  if(p===undefined){raRow("load","Achievements",`Loading from ${achSrc(s)}…`);
+    try{p=await api.raProgress(s.id,g.title,!!force,g.titleId,g.file);RA.game.set(key,p||false)}catch(e){console.warn("RA",e);if(curGame()===g)raRow("err","Achievements didn't load",e&&e.message||`${achSrc(s)} didn't answer.`,"Try again");return}}
   if(curGame()!==g)return;
-  if(!p){raRow("none","Achievements","RetroAchievements has no set for this game (or its name didn't match one).");return}
+  if(!p){raRow("none",s.id==="ps3"?"Trophies":"Achievements",achNone(s));return}
   box.dataset.state="ok";$("dAchBtn").hidden=false;$("dAchBtn").textContent="See all";
   const pct=p.total?Math.round(100*p.earned/p.total):0;
   $("dRing").style.setProperty("--p",pct);$("dRingTxt").textContent=pct+"%";
-  $("dAchTitle").textContent=p.mastered==="mastered"?"Mastered":p.mastered==="completed"?"Completed":"Achievements";
-  $("dAchSub").textContent=`${p.earned} of ${p.total} unlocked · ${p.pointsEarned} / ${p.points} points`;
-  box.hidden=false;if(mode==="details")renderHints();
+  $("dAchTitle").textContent=p.mastered==="mastered"?"Mastered":p.mastered==="platinum"?"Platinum":p.mastered==="completed"?"Completed":p.unit==="trophy"?"Trophies":"Achievements";
+  $("dAchSub").textContent=`${p.earned} of ${p.total} unlocked · ${achPts(p)}`;
+  box.hidden=false;if(mode==="details"){renderHints();if(DV2)dvAchPaint(g)}
 }
 // what the row's button / Y does in each state: retry after an error, the full list once it's in; nothing while it loads
 // or when there's no set (Y used to start a second download then, or fetch the "no set" answer again)
 const achReady=()=>!$("dAch").hidden&&/^(ok|err)$/.test($("dAch").dataset.state||"");
 function achAct(){if(!achReady())return false;if($("dAch").dataset.state==="err"){const g=curGame();if(g)raDetails(g,true)}else openAchievements();return true}
-const ach={open:false,items:[],all:[],sel:0,filter:"all",p:null};
+const ach={open:false,items:[],all:[],sel:0,filter:"all",p:null,sort:"order"};
 const ACH_TABS=[["all","All"],["got","Unlocked"],["locked","Locked"]];
+/* (beta.12) the list is a wall of badges with a card beside it for the one you're on (full title and description, points,
+   rarity, when it was unlocked, story / missable). Each badge's rim says how rare it is (the share of players who have it) */
+const ACH_SORTS=[["order","Order"],["rarity","Rarity"],["points","Points"]];
+/* (beta.14) tiers, types, dates, sorting and the wall's sections live in achgroup.js, shared with the in-game Home menu */
+const achTier=r=>AchGroup.tier(r);
+const achType=t=>AchGroup.type(t);
+const achDate=s=>AchGroup.date(s);
+const achSorted=list=>AchGroup.sorted(list,ach.sort);
+function achSortStep(){const i=ACH_SORTS.findIndex(s=>s[0]===ach.sort);ach.sort=ACH_SORTS[(i+1)%ACH_SORTS.length][0];const keep=ach.items[ach.sel];achList();
+  const j=keep?ach.items.indexOf(keep):-1;ach.sel=j<0?0:j;achSelect();achHints();play_("tick")} /* (the one you were on stays selected, wherever it moved to) */
+/* the card: what the badge wall can't say */
+function achCard(){const c=$("achCard"),a=ach.items[ach.sel];if(!c)return;if(!a){c.hidden=true;return}c.hidden=false;
+  if(c._a===a)return;c._a=a;const tier=achTier(a.rarity),type=achType(a.type);c.dataset.tier=tier?tier[0]:"";c.classList.toggle("locked",!a.earned);
+  c.querySelector(".ach-big").src=achImg(a);c.querySelector(".ach-card-t").textContent=a.title;c.querySelector(".ach-card-d").textContent=a.desc||"";
+  c.querySelector(".ach-tier").textContent=tier?tier[1]:"";
+  const f=c.querySelector(".ach-facts");f.innerHTML="";[["Points",String(a.points)],["Players",a.rarity!=null?a.rarity+"%":"—"],["Status",a.earned?"Unlocked"+(a.hardcore?" · hardcore":""):"Locked"]].forEach(([k,v])=>{const d=document.createElement("div");const s=document.createElement("small");s.textContent=k;const b=document.createElement("b");b.textContent=v;d.append(s,b);f.append(d)});
+  c.querySelector(".ach-when").textContent=a.earned&&a.date?"Unlocked "+achDate(a.date):"";
+  c.querySelector(".ach-rare i").style.transform=`scaleX(${a.rarity!=null?Math.max(.02,Math.min(1,a.rarity/100)):0})`;
+  const tg=c.querySelector(".ach-tags");tg.innerHTML="";if(type){const s=document.createElement("span");s.className="ach-tag "+type[0];s.textContent=type[1];tg.append(s)}}
 async function openAchievements(){
   const g=curGame(),s=shelfFor(g),pc=isPcAch(g);if(!pc&&(!raHas(s)||!g||g.kind!=="rom")||ach.open||ach.busy)return;
-  let p=pc?(PCA.has(g.id)?PCA.get(g.id):await pcAch(g)):RA.game.get(s.id+"|"+g.title);if(pc&&!p)return;if(p===undefined){toast("Loading achievements…");ach.busy=true;try{p=await api.raProgress(s.id,g.title,true);RA.game.set(s.id+"|"+g.title,p||false)}catch(e){toast(e&&e.message||"RetroAchievements didn't answer");if(mode==="details"&&curGame()===g)raRow("err","Achievements didn't load",e&&e.message||"RetroAchievements didn't answer.","Try again");return}finally{ach.busy=false}
+  let p=pc?(PCA.has(g.id)?PCA.get(g.id):await pcAch(g)):RA.game.get(s.id+"|"+g.title);if(pc&&!p)return;if(p===undefined){toast("Loading achievements…");ach.busy=true;try{p=await api.raProgress(s.id,g.title,true,g.titleId,g.file);RA.game.set(s.id+"|"+g.title,p||false)}catch(e){toast(e&&e.message||`${achSrc(s)} didn't answer`);if(mode==="details"&&curGame()===g)raRow("err","Achievements didn't load",e&&e.message||`${achSrc(s)} didn't answer.`,"Try again");return}finally{ach.busy=false}
     if(mode==="details"&&curGame()===g)raDetails(g)} // the Details row catches up with what just came in
-  if(!p){toast(`RetroAchievements has no set for ${g.title} yet`);return}
+  if(!p){toast(s.id==="x360"||s.id==="ps3"?`${achSrc(s)} has nothing for ${g.title} yet`:`RetroAchievements has no set for ${g.title} yet`);return}
   if(curGame()!==g||(mode!=="browse"&&mode!=="details")||qm.open||sysBusy())return;
-  ach.open=true;ach.p=p;ach.all=p.achievements;ach.filter="all";
+  ach.open=true;pvHold();ach.p=p;ach.all=p.achievements;ach.filter="all";
   const ic=$("achIcon");if(p.icon){ic.src=p.icon;ic.hidden=false}else ic.hidden=true;
   $("achTitle").textContent=p.title;$("achBar").style.width=(p.total?100*p.earned/p.total:0)+"%";
-  $("achSub").textContent=`${p.earned} of ${p.total} unlocked · ${p.total-p.earned} still locked${p.points?` · ${p.pointsEarned} / ${p.points} points`:""}${p.mastered?" · "+p.mastered:""}${p.source?" · "+p.source:""}`;
+  $("achSub").textContent=`${p.earned} of ${p.total} unlocked · ${p.total-p.earned} still locked${p.points?` · ${achPts(p)}`:""}${p.mastered?" · "+p.mastered:""}${p.source?" · "+p.source:""}`;
   achList(true);
   const el=$("achv");el.classList.add("on");el.setAttribute("aria-hidden","false");mode="achv";achHints();sfx.flip();achSelect();
 }
 // the list's prompts: buttons, like the shelf's, so a mouse can switch tabs and close it (it had no way out with a mouse);
 // redrawn when you switch between controller and keyboard (renderHints)
 function achHints(){const pad=showPad(),h=$("achHints");h.innerHTML="";
-  [[pad?["L1","R1"]:["Q","E"],"All · Unlocked · Locked",()=>achTab(ach.filter==="locked"?-2:1)],[pad?["dpad"]:["↑","↓"],"Browse",null],[pad?["o"]:["Esc"],"Close",()=>closeAchievements()]].forEach(([keys,label,act])=>{const b=document.createElement("button");b.type="button";b.className="hint";b.innerHTML=keys.map(k=>pad?glyph(k):`<span class="g">${k}</span>`).join("");b.append(document.createTextNode(label));if(act)b.addEventListener("click",act);else b.tabIndex=-1;h.append(b)})}
+  [[pad?["L1","R1"]:["Q","E"],"All · Unlocked · Locked",()=>achTab(ach.filter==="locked"?-2:1)],[pad?["tri"]:["S"],"Sort: "+(ACH_SORTS.find(s=>s[0]===ach.sort)||ACH_SORTS[0])[1],()=>achSortStep()],[pad?["dpad"]:["←","→"],"Browse",null],[pad?["o"]:["Esc"],"Close",()=>closeAchievements()]].forEach(([keys,label,act])=>{const b=document.createElement("button");b.type="button";b.className="hint";b.innerHTML=keys.map(k=>pad?glyph(k):`<span class="g">${k}</span>`).join("");b.append(document.createTextNode(label));if(act)b.addEventListener("click",act);else b.tabIndex=-1;h.append(b)})}
 // the list for the chosen tab; opening lands on the first locked one (the next to go for)
+/* (beta.12) the badge's own picture: a locked one is dimmed here (RetroAchievements' "_lock" copy is already grey, and
+   dimming that again made it muddy) */
+/* (beta.14) an achievement with no picture of its own (Xenia doesn't keep them): a drawn trophy, gold once unlocked */
+const ACH_TROPHY=on=>AchGroup.TROPHY(on);
+const achImg=a=>AchGroup.img(a);
+/* the wall in sections: All has a trophy shelf of what you've unlocked (newest first) over the rest; Order splits the rest
+   into Story, Missable and everything else, Rarity into its tiers (achgroup.js, shared with the Home menu) */
+const achSections=list=>AchGroup.sections(list,ach.filter,ach.sort);
+function achTile(a,i){const t=document.createElement("div"),tier=achTier(a.rarity),type=achType(a.type);t.className="ach"+(a.earned?"":" locked")+(type&&type[0]==="miss"?" miss":"");t.dataset.i=i;if(tier)t.dataset.tier=tier[0];
+  t.title=a.title;t.setAttribute("role","button");t.setAttribute("aria-label",`${a.title}, ${a.points} points, ${a.earned?"unlocked":"locked"}${tier?", "+tier[1].toLowerCase():""}`);
+  const im=new Image();im.src=achImg(a);im.alt="";im.loading="lazy";im.decoding="async";t.append(im);
+  t.addEventListener("click",()=>{if(ach.sel===i)return;ach.sel=i;achSelect();play_("tick")});return t}
 function achList(first){
-  const all=ach.all,f=ach.filter;ach.items=f==="got"?all.filter(a=>a.earned):f==="locked"?all.filter(a=>!a.earned):all;
-  ach.sel=first?Math.max(0,ach.items.findIndex(a=>!a.earned)):0;if(ach.sel<0)ach.sel=0;
+  const all=ach.all,f=ach.filter,secs=achSections(f==="got"?all.filter(a=>a.earned):f==="locked"?all.filter(a=>!a.earned):all.slice());ach.items=secs.flatMap(s=>s.items);
+  ach.sel=first?Math.max(0,ach.items.findIndex(a=>!a.earned)):0;if(ach.sel<0)ach.sel=0;ach.shown=-1;ach.tiles=[];
   const tabs=$("achTabs");tabs.innerHTML="";ACH_TABS.forEach(([id,label])=>{const n=id==="got"?all.filter(a=>a.earned).length:id==="locked"?all.filter(a=>!a.earned).length:all.length;
-    const b=document.createElement("button");b.type="button";b.className="ach-tab"+(id===f?" on":"");b.textContent=`${label} ${n}`;b.addEventListener("click",()=>{if(ach.filter!==id){ach.filter=id;achList();achSelect();play_("tick")}});tabs.append(b)});
-  const list=$("achList");list.innerHTML="";list.scrollTop=0;
-  if(!ach.items.length){const e=document.createElement("div");e.className="ach-empty";e.textContent=f==="got"?"Nothing unlocked yet. Every achievement is under Locked.":"All unlocked. Nothing left to earn here.";list.append(e);return}
-  ach.items.forEach((a,i)=>{const row=document.createElement("div");row.className="ach"+(a.earned?"":" locked")+(i===ach.sel?" sel":"");row.dataset.i=i;
-    const im=new Image();if(a.badge)im.src=a.badge;im.alt="";im.loading="lazy";
-    const main=document.createElement("div");main.className="ach-main";const b=document.createElement("b");b.textContent=a.title;const d=document.createElement("span");d.textContent=a.desc;
-    const meta=document.createElement("div");meta.className="ach-meta";meta.textContent=(a.earned?"Unlocked "+(a.date?a.date.slice(0,10):"")+(a.hardcore?" · hardcore":""):"Locked")+(a.rarity!=null?` · ${a.rarity}% of players`:"");
-    main.append(b,d,meta);const pts=document.createElement("div");pts.className="ach-pts";pts.textContent=a.points?a.points+" pts":"";row.append(im,main,pts);row.addEventListener("click",()=>{ach.sel=i;achSelect()});list.append(row)});
+    const b=document.createElement("button");b.type="button";b.className="ach-tab"+(id===f?" on":"");b.innerHTML=`<span></span> <em>${n}</em>`;b.firstChild.textContent=label;b.addEventListener("click",()=>{if(ach.filter!==id){ach.filter=id;achList();achSelect();play_("tick")}});tabs.append(b)});
+  const list=$("achList");list.innerHTML="";list.scrollTop=0;const c=$("achCard");if(c)c._a=null;
+  const fr=document.createDocumentFragment();let i=0;
+  secs.forEach(s=>{const h=document.createElement("div");h.className="ach-sec"+(s.shelf?" top":"");h.innerHTML="<span></span><em></em>";h.firstChild.textContent=s.label;h.lastChild.textContent=String(s.items.length);fr.append(h);
+    if(s.shelf){const sh=document.createElement("div");sh.className="ach-shelf";const row=document.createElement("div");row.className="ach-shelf-row";
+      if(!s.items.length){const e=document.createElement("div");e.className="ach-shelf-empty";e.innerHTML="<i></i><span>Your first unlock goes here</span>";row.append(e)}
+      s.items.forEach(a=>{const t=achTile(a,i++);ach.tiles.push(t);row.append(t)});sh.append(row);fr.append(sh);return}
+    s.items.forEach(a=>{const t=achTile(a,i++);ach.tiles.push(t);fr.append(t)})});
+  if(!ach.items.length||(f==="all"&&!all.some(a=>!a.earned))){const e=document.createElement("div");e.className="ach-empty";e.textContent=f==="got"?"Nothing unlocked yet. Every achievement is under Locked.":"All unlocked. Nothing left to earn here.";fr.append(e)}
+  list.append(fr);if(!ach.items.length&&c)c.hidden=true;
 }
 function achTab(d){const i=ACH_TABS.findIndex(t=>t[0]===ach.filter);const n=Math.max(0,Math.min(ACH_TABS.length-1,i+d));if(n===i)return;ach.filter=ACH_TABS[n][0];achList();achSelect();play_("tick")}
-function achSelect(){const rows=$("achList").children;[...rows].forEach((r,i)=>r.classList.toggle("sel",i===ach.sel));const r=rows[ach.sel];if(r)r.scrollIntoView({block:"nearest"})}
-function achMove(d){if(!ach.items.length)return;const cols=Math.max(1,(getComputedStyle($("achList")).gridTemplateColumns||"").split(" ").filter(Boolean).length); /* the grid's own column count (auto-fill, 300px min + gap): width/310 rounded up a column at 1280 wide, so ↓ went diagonally */ach.sel=Math.max(0,Math.min(ach.items.length-1,ach.sel+d*cols));achSelect();play_("tick")}
+function achSelect(){const T=ach.tiles||[];if(ach.shown>=0&&T[ach.shown])T[ach.shown].classList.remove("sel"); /* (only the one that was on: a move touches two badges, not the whole wall) */
+  const t=T[ach.sel];if(t){t.classList.add("sel");t.scrollIntoView({block:"nearest",inline:"nearest"})}ach.shown=ach.sel;achCard()}
+/* up / down: the badge in the row above or below that's nearest across (the wall has sections and a shelf, so not a fixed
+   column count); read from where the badges are, once per press */
+function achMove(d){const T=ach.tiles||[],c=T[ach.sel];if(!c)return;const r=c.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,hh=r.height/2;let best=-1,bd=Infinity,bx=Infinity;
+  /* (centres, half a badge of slack: the selected one is lifted and scaled, so its top isn't its row's) */
+  T.forEach((t,i)=>{if(i===ach.sel)return;const q=t.getBoundingClientRect(),dy=d>0?q.top+q.height/2-cy:cy-q.top-q.height/2;if(dy<hh)return;const dx=Math.abs(q.left+q.width/2-cx);if(dy<bd-hh||(Math.abs(dy-bd)<=hh&&dx<bx)){bd=dy;bx=dx;best=i}});
+  if(best<0)return;ach.sel=best;achSelect();play_("tick")}
 function achSide(d){if(!ach.items.length)return;ach.sel=Math.max(0,Math.min(ach.items.length-1,ach.sel+d));achSelect();play_("tick")}
-function closeAchievements(){if(!ach.open)return;ach.open=false;const el=$("achv");el.classList.remove("on");el.setAttribute("aria-hidden","true");mode=$("details").getAttribute("aria-hidden")==="false"?"details":"browse";renderHints();sfx.back()} // the bar may have been redrawn for "achv" meanwhile (a switch of input)
+function closeAchievements(){if(!ach.open)return;ach.open=false;const el=$("achv");el.classList.remove("on");el.setAttribute("aria-hidden","true");mode=$("details").getAttribute("aria-hidden")==="false"?"details":"browse";pvResume();renderHints();sfx.back()} // the bar may have been redrawn for "achv" meanwhile (a switch of input)
 function showUnlocks(list){
+  if(ANDROID&&api.bottomScreen&&api.bottomScreen.unlocks)try{api.bottomScreen.unlocks(list)}catch{} /* (beta.12) the Thor's bottom screen lists them on its Trophies tab */
   const box=$("unlocks");list.slice(0,6).forEach((a,i)=>{setTimeout(()=>{const u=document.createElement("div");u.className="unlock";const im=new Image();im.src=a.badge;im.alt="";const m=document.createElement("div");
     const k=document.createElement("div");k.className="k";k.textContent="Achievement unlocked · "+a.points+" pts";const b=document.createElement("b");b.textContent=a.title;const sp=document.createElement("span");sp.textContent=a.desc;m.append(k,b,sp);u.append(im,m);box.append(u);play_("unlock");rumble(.4,.6,220);setTimeout(()=>u.remove(),6800)},i*900)});
   // refresh cached progress for the game(s) involved
   RA.game.clear();RA.shelf={};raShelfLoad(); // all shelves: the game may not be on cur() (a Surprise pick from another shelf)
 }
 api.onRaUnlocks&&api.onRaUnlocks(showUnlocks);
-api.onModelInstalled&&api.onModelInstalled(async r=>{toast(`Installed ${r.file} as the ${r.name} console model`);await reloadThemes();if(mode==="browse"&&INSERT_3D)testModel(r.sysId);if(musAdd.wait&&musAdd.wait===r.sysId){musAdd.wait="";musAfterModel(r.sysId)}}); // (beta.11) asked for from the museum: back there with Fit on shelf // (Test shows the start-up animation, which is off: the museum shows the model)
+api.onLogoInstalled&&api.onLogoInstalled(async r=>{if(!r)return;toast(`New logo for ${r.name} from ${r.file}. Restore previous brings the old one back`);if(czPick&&czPick.id===r.sysId)czPick=null;await reloadThemes()});
+api.onModelInstalled&&api.onModelInstalled(async r=>{toast(`Installed ${r.file} as the ${r.name} console model`);await reloadThemes();if(mode==="browse"&&INSERT_3D)testModel(r.sysId);
+  if(musAdd.wait&&musAdd.wait===r.sysId){musAdd.wait="";musAfterModel(r.sysId)}}); // (beta.11) asked for from the museum: back there with Fit on shelf // (Test shows the start-up animation, which is off: the museum shows the model)
 // a note about new manuals waits for the shelf if it arrives during a game or a panel (it used to be dropped)
 let pendingNote="";
 function manualNote(list){if(!list||!list.length)return"";const up=list.filter(x=>x.upgraded).length,names=list.slice(0,2).map(x=>x.title).join(", ")+(list.length>2?` and ${list.length-2} more`:"");
@@ -2385,10 +2763,11 @@ let custSel=null,czPick=null; // czPick: the open "Find a logo" picker { id, sta
 // the picker, drawn under the Logo row: logo cards side by side (dark backing, as the shelf shows them), clearest wordmarks first,
 // each with its source and licence; a small line under them when ScreenScraper could add more
 const CZ_SRC={commons:"Commons"};
-function czPickHtml(name){const p=czPick,B=(a,l,pr)=>`<button class="chip${pr?" primary":""}" type="button" data-a="${a}">${l}</button>`;
-  if(p.state==="load")return `<div class="cz-pick"><div class="cz-pnote">Looking for ${qsEsc(name)} logos…</div></div>`;
-  if(p.state==="err"||!p.list.length)return `<div class="cz-pick"><div class="cz-pnote">${qsEsc(p.state==="err"?p.msg:p.offline?"Couldn't reach Wikimedia Commons. Check the internet connection and try again.":`No logos found for ${name} right now.`)}</div><div class="cz-btns">${B("findlogo","Try again",1)}${B("closepick","Close")}</div></div>`;
-  return `<div class="cz-pick"><div class="cz-pcards">${p.list.map(c=>`<button class="cz-lcard" type="button" data-a="uselogo" data-k="${qsEsc(c.key)}"${p.busy?" disabled":""}><span class="cz-lim${c.dark?" dark":""}"><img alt="" src="${qsEsc(c.preview)}"></span><span class="cz-lname">${qsEsc(p.busy===c.key?"Saving…":c.label)}</span><span class="cz-lsrc">${qsEsc([CZ_SRC[c.source]||c.source,c.licence,c.by&&c.by!==c.source?"by "+c.by:""].filter(Boolean).join(" · "))}</span></button>`).join("")}</div><div class="cz-pnote">Official logos from Wikimedia Commons, free to use.</div><div class="cz-btns">${B("closepick","Close")}</div></div>`}
+function czPickHtml(name){const p=czPick,B=(a,l,pr)=>`<button class="chip${pr?" primary":""}" type="button" data-a="${a}">${l}</button>`,web=typeof api.findLogoWeb==="function"?B("weblogo","Search the web"):"";
+  if(p.state==="load"||(!p.list.length&&p.more==="load"))return `<div class="cz-pick"><div class="cz-pnote">Looking for ${qsEsc(name)} logos…</div></div>`;
+  if(!p.list.length)return `<div class="cz-pick"><div class="cz-pnote">${qsEsc(p.state==="err"?p.msg:(p.offline||p.moreOffline)?"Couldn't reach Wikimedia Commons. Check the internet connection and try again.":`No free ${name} logos on Wikimedia Commons.${web?" Search the web finds more.":""}`)}</div><div class="cz-btns">${B("findlogo","Try again",!web)}${web?B("weblogo","Search the web",1):""}${B("closepick","Close")}</div></div>`;
+  const note=p.more==="load"?"Searching Wikimedia Commons for more…":p.more==="err"?"Couldn't search Wikimedia Commons for more right now.":`Free logos from Wikimedia Commons, each with its licence.${web?" Not the one? Search the web.":""}`;
+  return `<div class="cz-pick"><div class="cz-pcards">${p.list.map(c=>`<button class="cz-lcard" type="button" data-a="uselogo" data-k="${qsEsc(c.key)}"${p.busy?" disabled":""}><span class="cz-lim${c.dark?" dark":""}"><img alt="" src="${qsEsc(c.preview)}"></span><span class="cz-lname">${qsEsc(p.busy===c.key?"Saving…":c.label)}</span><span class="cz-lsrc">${qsEsc([CZ_SRC[c.source]||c.source,c.licence,c.by&&c.by!==c.source?"by "+c.by:""].filter(Boolean).join(" · "))}</span></button>`).join("")}</div><div class="cz-pnote">${qsEsc(note)}</div><div class="cz-btns">${web}${B("closepick","Close")}</div></div>`}
 // a preview that won't draw: its card goes (error events don't bubble, so this listens on the way down)
 document.addEventListener("error",e=>{const t=e.target;if(t&&t.matches&&t.matches(".cz-lim img")){const c=t.closest(".cz-lcard");if(c)c.hidden=true}},true);
 // a mostly dark logo (black wordmark) gets a light glow on the preview, as it does on the shelf
@@ -2399,7 +2778,17 @@ async function czFindLogo(id,name){if(!api.findLogos)return;const p=czPick={id,s
   let r;try{r=await api.findLogos(id)}catch(e){r={ok:false,error:e.message}}
   if(czPick!==p||mode!=="customize"||custSel!==id)return; /* closed, or another console's tab, while it was looking */
   if(r&&r.ok){let L=r.list||[];await Promise.all(L.map(async c=>{c.dark=await czDark(c.preview)}));L=L.filter(c=>c.dark!==null);if(czPick!==p||mode!=="customize"||custSel!==id)return;p.state="ok";p.list=L;p.offline=!!r.offline}else{p.state="err";p.msg=(r&&r.error)||"Couldn't look for logos"}
-  play_(p.list.length?"open":"error");renderCustomize();czPickFocus()}
+  /* (beta.14) then more from a Commons search, added under the hand-picked ones (focus stays where it was) */
+  if(p.state==="ok")p.more="load";
+  if(p.list.length||p.state!=="ok"){play_(p.list.length?"open":"error");renderCustomize();czPickFocus()}else{renderCustomize();czPickFocus('[data-a="findlogo"]')}
+  if(p.state!=="ok")return;
+  let m;try{m=await api.findLogos(id,true)}catch(e){m={ok:false,error:e.message}}
+  if(czPick!==p||mode!=="customize"||custSel!==id)return;
+  let M=[];if(m&&m.ok){M=m.list||[];await Promise.all(M.map(async c=>{c.dark=await czDark(c.preview)}));M=M.filter(c=>c.dark!==null);if(czPick!==p||mode!=="customize"||custSel!==id)return}
+  const was=$("setRows").querySelector(".cz-pick .pad-focus"),wk=was&&was.dataset.k,wa=was&&was.dataset.a,first=!p.list.length;
+  p.list=p.list.concat(M);p.more=m&&m.ok?"done":"err";p.moreOffline=!!(m&&m.offline);
+  renderCustomize();
+  if(first){play_(p.list.length?"open":"error");czPickFocus()}else czPickFocus(wk?`.cz-lcard[data-k="${CSS.escape(wk)}"]`:wa?`.cz-pick [data-a="${CSS.escape(wa)}"]`:undefined)}
 async function czUseLogo(id,name,key){const p=czPick;if(!p||p.busy||p.id!==id)return;p.busy=key;renderCustomize();czPickFocus(`.cz-lcard[data-k="${CSS.escape(key)}"]`);
   let r;try{r=await api.useLogo(id,key)}catch(e){r={ok:false,error:e.message}}
   if(czPick!==p)return;p.busy=null;
@@ -2407,6 +2796,8 @@ async function czUseLogo(id,name,key){const p=czPick;if(!p||p.busy||p.id!==id)re
   else{play_("error");toast((r&&r.error)||"Couldn't use that logo");renderCustomize();czPickFocus(`.cz-lcard[data-k="${CSS.escape(key)}"]`)}}
 function czClosePick(){if(!czPick)return false;czPick=null;play_("tick",{dir:-1});renderCustomize();czPickFocus('[data-a="findlogo"]');return true}
 function renderCustomize(){
+  /* (beta.14) every console shelf you have gets a Customize tab (logo, Find a logo, 3D model…), not only the first twelve */
+  if(!ANDROID)for(const s of shelves)if(s&&s.kind==="console"&&!THEME_IDS.some(x=>x[0]===s.id))THEME_IDS.splice(THEME_IDS.findIndex(x=>x[0]==="pc"),0,[s.id,s.name,true]);
   const box=$("setRows");box.innerHTML="";
   if(!custSel||!THEME_IDS.some(x=>x[0]===custSel))custSel=(cur()&&THEME_IDS.some(x=>x[0]===cur().id))?cur().id:THEME_IDS[0][0];
   const tabs=document.createElement("div");tabs.className="cz-tabs";
@@ -2423,7 +2814,7 @@ function renderCustomize(){
     const R=(title,state,btns,note)=>!btns?"":`<div class="cz-row"><div class="cz-l"><b>${title}</b><span>${state}</span>${note?`<small>${note}</small>`:""}</div><div class="cz-btns">${btns}</div></div>`;
     const media=mediaWord(id),autoBoot=!sc||sc.bootOnLaunch!==false;
     row.innerHTML=`<div class="set-head"><div class="set-thumb"></div><div class="set-name"></div></div>`+
-      R("Logo",t.logo?"Your image":"Built-in wordmark",B("logo",t.logo?"Replace":"Add image",!t.logo)+(isConsole&&api.findLogos?B("findlogo","Find a logo"):"")+(t.logoPrev?B("restorelogo","Restore previous"):"")+(t.logo?B("rmlogo","Remove"):""),isConsole&&api.findLogos&&!(czPick&&czPick.id===id)?"Find a logo: official logos from Wikimedia Commons, free to use":"")+
+      R("Logo",t.logo?"Your image":"Built-in wordmark",B("logo",t.logo?"Replace":"Add image",!t.logo)+(isConsole&&api.findLogos?B("findlogo","Find a logo"):"")+(t.logoPrev?B("restorelogo","Restore previous"):"")+(t.logo?B("rmlogo","Remove"):""),isConsole&&api.findLogos&&!(czPick&&czPick.id===id)?(api.findLogoWeb?"Find a logo: free logos from Wikimedia Commons, or search the web":"Find a logo: free logos from Wikimedia Commons"):"")+
       (czPick&&czPick.id===id?czPickHtml(name):"")+
       (isConsole?R("3D console",t.model?"Your 3D model":"Built-in",B("model",t.model?"Replace":"Add model",!t.model)+B("findmodel","Find a model")+(t.model?B("fit","Fit on shelf")+(INSERT_3D?B("testmodel","Test"):"")+B("rmmodel","Remove"):""),INSERT_3D?"Shown in the start-up animation and on its museum shelf":"Stands on its museum shelf (Fit on shelf takes you there)")+
         // console.png only fed the 3D start-up animation (switched off): the row stays only to remove one you added
@@ -2444,6 +2835,7 @@ function renderCustomize(){
         else if(act==="findlogo"){czFindLogo(id,name)}
         else if(act==="uselogo"){czUseLogo(id,name,a.dataset.k)}
         else if(act==="closepick"){czClosePick()}
+        else if(act==="weblogo"){const r=await api.findLogoWeb(id);toast(r&&r.ok?`Save a ${name} logo to Downloads (a PNG with a see-through background looks best). (T)rustyShelf uses the first picture that lands there in the next 15 minutes.`:(r&&r.error)||"Couldn't start")}
         else if(act==="restorelogo"){await api.restoreLogo(id);play_("open");toast(`Earlier logo back for ${name}`);await reloadThemes();czPickFocus('[data-a="restorelogo"],[data-a="logo"]')}
         else if(act==="ctl"){const f=await api.pick({kind:"file",title:`Choose a ${name} controller model (.glb)`,filters:[{name:"3D models",extensions:["glb","gltf"]}]});if(f){await api.setTheme(id,"controller",f);await api.saveConsoleFit(id,{controller:"file"}).catch(()=>{});toast(`Controller set for ${name}. It lies on the museum shelf in front of the name plate`);reloadThemes()}}
         else if(act==="testmodel"){testModel(id)}
@@ -2469,7 +2861,10 @@ const qm={open:false,r:1,sub:null,sr:0,sc:0,ac:0,rows:[],pv:null,outs:null};
 const ARTC={el:null,on:false,paused:false,stopping:false,done:0,total:0,t:0}; // (beta.10) the background box art run (artCardOn, under misc)
 const QM_THEMES=[["spectrum","Spectrum"],["classic","Classic"],["keys","Keys"],["arcade","Arcade"],["aurora","Aurora"],["midnight","Midnight"],["artwork","Artwork"],["blur","Blur"]];
 QM_THEMES.push(...XTHEMES.map(t=>[t.id,t.name])); // (the extra themes, after the original six)
-const QM_SOUNDS=[["aero","Aero"],["melody","Melody"],["musicbox","Music box"],["chip","8-bit"],["marimba","Marimba"],["harp","Harp"],["neon","Neon"],["bubble","Bubble"],["off","Off"]]; // (beta.11) Off: people didn't find the switch in Settings
+  const QM_SOUNDS=[["aero","Aero"],["melody","Melody"],["musicbox","Music box"],["disc","Disc-era"],["handheld","Handheld"],["living","Living room"],["chip","8-bit"],["marimba","Marimba"],["harp","Harp"],["neon","Neon"],["bubble","Bubble"],["off","Off"]]; // (beta.11) Off: people didn't find the switch in Settings; ((T)rustyShelf) five more
+// (beta.14) your custom sounds (Settings → Sound → Custom sounds) join the list, before Off
+function qsSoundsSync(packs){for(let i=QM_SOUNDS.length-1;i>=0;i--)if(/^(pack:|kenney-)/.test(QM_SOUNDS[i][0]))QM_SOUNDS.splice(i,1);
+  const add=(packs||[]).filter(p=>p&&p.id).map(p=>[p.kenney?p.id:"pack:"+p.id,String(p.name||p.id)]);QM_SOUNDS.splice(QM_SOUNDS.length-1,0,...add)}
 const qsSndNow=ui=>ui.sound===false?"off":ui.soundTheme||"aero";
 // ((T)rustyShelf) the Epic download manager's list, as main.js tells it (epic:queue): the quick menu shows a row while one is live
 const EPDL=(()=>{let list=[];const live=()=>list.filter(i=>["queued","installing","paused"].includes(i.state)),running=()=>live().find(i=>i.state==="installing");
@@ -2478,7 +2873,7 @@ const EPDL=(()=>{let list=[];const live=()=>list.filter(i=>["queued","installing
   const cmd=async k=>{try{if(k==="pause"){const r=running();if(r)await api.epicPause(r.id)}else if(k==="resume"){const p=live().find(i=>i.state==="paused");if(p)await api.epicResume(p.id)}else if(k==="open"){qmClose(true);Setup.open({page:"epicdl"})}}catch(e){toast(String(e&&e.message||"Couldn't do that").replace(/^Error invoking remote method '[^']+': (Error: )?/,""))}};
   if(api&&api.epicDownloads){api.epicDownloads().then(set).catch(()=>{});if(api.onEpicQueue)api.onEpicQueue(set)}
   return {live,running,text,cmd}})();
-const QM_MUSIC=[["drift","Drift"],["night","Night"],["glow","Glow"],["tide","Tide"],["dusk","Dusk"],["aurora","Aurora"],["pixel","Pixel"],["zen","Zen"],...(api&&api.musicList?[["own","Your music"]]:[]),["off","Off"]];
+  const QM_MUSIC=[["drift","Drift"],["night","Night"],["glow","Glow"],["tide","Tide"],["dusk","Dusk"],["aurora","Aurora"],["pixel","Pixel"],["zen","Zen"],...(api&&api.musicList?[["mine","Your music"]]:[]),["off","Off"]];
 const QM_MVOL=[["0.2","Quiet"],["0.4","Soft"],["0.7","Full"]];
 const qsMvolNow=()=>{const v=mmVol();return QM_MVOL.reduce((a,b)=>Math.abs(+b[0]-v)<Math.abs(+a[0]-v)?b:a)[0]};
 const QM_BGS=[["blur","Soft blur"],["art","Game artwork"]]; // (1.76: no longer a quick-menu line: Artwork and Blur are themes)
@@ -2513,28 +2908,55 @@ function qsBuild(){if(qsEl)return qsEl;qsEl=document.createElement("aside");qsEl
   $("app").appendChild(qsEl);return qsEl}
 function qsGame(){const g=curGame();return g&&isGame(g)&&g.kind!=="random"?g:null}
 function qsAch(){const g=qsGame();if(!RA.on||!g)return null;try{return raHas(shelfFor(g))?raFor(g):null}catch{return null}}
-/* (upstream beta.11) the Trophies row's line for a game with nothing to count yet: why, in words (it said "No trophies for this
+/* (beta.11) the Trophies row's line for a game with nothing to count yet: why, in words (it said "No trophies for this
    game yet" even for consoles RetroAchievements doesn't cover, like Switch) */
-function qsAchNone(g){let s=null;try{s=shelfFor(g)}catch{}if(!s||g.kind!=="rom"||!raHas(s))return s&&s.name?`RetroAchievements doesn't cover ${s.name} games`:"RetroAchievements doesn't cover this game";
+function qsAchNone(g){let s=null;try{s=shelfFor(g)}catch{}if(!s||g.kind!=="rom"||!raHas(s))return `RetroAchievements doesn't cover ${s&&s.name?s.name+" games":"this game"}`;
   return RA.game.get(s.id+"|"+g.title)===false?`RetroAchievements has no set for ${g.title} yet`:"None unlocked yet · A opens the set"}
-/* (upstream beta.11) this game's set fetched the moment the quick menu opens, so Trophies opens at once (main keeps it 10
-   minutes; a second ask while it's on its way shares the same request) */
-function raPrefetch(g){if(!RA.on||!g||g.kind!=="rom")return;let s=null;try{s=shelfFor(g)}catch{}if(!raHas(s))return;const k=s.id+"|"+g.title;if(RA.game.has(k))return;
-  Promise.resolve(api.raProgress(s.id,g.title,false)).then(p=>{if(!RA.game.has(k))RA.game.set(k,p||false)}).catch(()=>{})}
+/* (beta.11) this game's set fetched the moment the quick menu opens, so Trophies opens at once (main keeps it 10 minutes;
+   a second ask while it's on its way shares the same request) */
+function raPrefetch(g){if(!g||g.kind!=="rom")return;let s=null;try{s=shelfFor(g)}catch{}if(!raHas(s))return;const k=s.id+"|"+g.title;if(RA.game.has(k))return;
+  Promise.resolve(api.raProgress(s.id,g.title,false,g.titleId,g.file)).then(p=>{if(!RA.game.has(k))RA.game.set(k,p||false)}).catch(()=>{})}
 function qsThemeNow(){const t=qsUi().theme;return THEMES[t]?t:themeId()}
-function qsSwatch(id){try{const g=curGame()||{hue:220};return THEMES[id].tint(shelfHue(g),g,shelfPos())}catch{return "linear-gradient(135deg,#222,#555)"}}
+/* (beta.14) the screen mode (Seamless play, Windows only): never chosen yet, what "Start in fullscreen" said (as seamless.js) */
+function qsScrOn(){return !ANDROID&&!!(window.bsPlatform&&bsPlatform.has&&bsPlatform.has("winMode"))&&qsUi().seamless!==false&&!!api.setScreenMode}
+function qsScr(){const u=qsUi(),m=u.screenMode;return m==="window"||m==="full"?m:u.startFullscreen===false?"window":"full"}
+// F11: the window switches in main.js, which keeps the mode; this copy follows so the quick menu and Settings show it
+function bsF11(){Promise.resolve(api.toggleFullscreen()).then(f=>{if(qsScrOn()&&typeof f==="boolean")qsUi().screenMode=f?"full":"window";if(qm.open)qsSoft()}).catch(()=>{})}
+/* (beta.14) the quick menu's twelve: the featured and new themes, two of your own (else Artwork and Blur), and the one in
+   use if it isn't among them */
+/* (beta.14: every theme in the quick menu too) all of them, in Settings' order: the originals, the extra ones, your own */
+function qsThemeTiles(){return QM_THEMES.filter(t=>THEMES[t[0]]).map(t=>[t[0],THEMES[t[0]].name])}
+// keeping a theme from the quick menu: an evenings-only one remembers the theme it replaces for the day; a theme pack's
+// own sounds and music come with it
+function qsThemeKeep(v){const ui=qsUi(),prev=qsThemeNow(),c=THEMES[v]&&THEMES[v].custom,pc=THEMES[prev]&&THEMES[prev].custom;
+  if(c&&c.when==="evening"&&prev!==v&&!(pc&&pc.when==="evening"))ui.themeDay=prev;ui.theme=v;if(c&&(c.sound||c.music))window.Shelf._themes.pack({sound:c.sound,music:c.music})}
+// LB / RB (PgUp / PgDn) with the quick menu open: the next theme of the twelve, kept at once (the backdrop's colour now,
+// the whole theme once you stop for 150 ms, as the tiles do)
+function qsThemeStep(d){if(!qm.open||kidOn())return;const L=qsThemeTiles();if(!L.length)return;let i=L.findIndex(x=>x[0]===qsThemeNow());i=((i<0?0:i+d)%L.length+L.length)%L.length;const v=L[i][0];
+  clearTimeout(qsThemeT);qsThemeKeep(v);themeOverride=null;qm.pv=null;qsTintNow(v);qsThemeT=setTimeout(()=>{qsThemeT=0;applyTheme();updateBg()},150);qmSave();play_("tick",{dir:d});toast(`Theme: ${THEMES[v].name}`);qsSoft();
+  const x=qm.sub!=null&&qm.rows[qm.sub];if(x&&x.r.id==="cust"&&qm.sr===0&&x.lines&&x.lines[0]){const c=x.lines[0].findIndex(b=>b.dataset.v===v);if(c>=0){qm.sc=c;qsPaint()}}}
+/* (beta.14) a tile wears its theme's small hand-made swatch (as in Settings), not the whole backdrop: with every theme in the
+   menu that was 60 KB of gradients and pictures painted at once as Look & sound opened (frames of 50-80 ms) */
+const QS_SW=new Map(XTHEMES.filter(t=>typeof t.swatch==="string"&&t.swatch).map(t=>[t.id,t.swatch]));
+function qsSwatch(id){if(QS_SW.has(id))return QS_SW.get(id);try{const g=curGame()||{hue:220};return THEMES[id].tint(shelfHue(g),g,shelfPos())}catch{return "linear-gradient(135deg,#222,#555)"}}
 // the rows; `lines` opens in place into lines of chips
 function qsRows(){const ui=qsUi(),r=qsAch(),g=qsGame(),out=[];
-  if(g)out.push({id:"acts"});
+  /* (beta.14, Windows / Linux) the game's buttons: + Add to… (in place of ♡) opens in place under them: Favourites, My shelves
+     and the console shelves (see addLines). It replaced the custom games' Move to shelf… row */
+  if(g)out.push(addCan(g)?{id:"acts",lines:()=>{const x=qsGame();return x?addLines(x):[]}}:{id:"acts"});
   /* (beta.12) Find a game (find.js): search every shelf by title; the first row on every platform */
   if(window.BS_FIND)out.push({id:"find",icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>',lbl:"Find a game",val:()=>"Search every shelf",go:1});
   // Android: the Art Studio one press away (the quick menu needs a shortcut); Windows keeps its Box art button only
   if(ANDROID&&g&&g.kind==="rom"&&g.file&&api.artStudio)out.push({id:"studio",icon:QS_I.image,lbl:"Art Studio",val:()=>(shelfFor(g).name||"This console")+" · every game",go:1});
   out.push({id:"vol",icon:QS_I.vol,lbl:"Volume"});
-  out.push({id:"cust",icon:QS_I.brush,lbl:"Customize",val:()=>`${qsName(QM_THEMES,qsThemeNow())} · ${qsSndNow(ui)==="off"?"Sounds off":qsName(QM_SOUNDS,qsSndNow(ui))}`,lines:()=>[
-    {k:"theme",l:"Theme",sw:1,opts:QM_THEMES,cur:qsThemeNow()},{k:"snd",l:"Sounds",opts:QM_SOUNDS,cur:qsSndNow(ui)},
+  /* (beta.14) Look & sound: every theme four to a row (Windows: whether they keep moving while you scroll), then every
+     sound and the music; LB / RB step the theme from anywhere in the menu */
+  out.push({id:"cust",icon:QS_I.brush,lbl:"Look & sound",val:()=>`${qsName(QM_THEMES,qsThemeNow())} · ${qsSndNow(ui)==="off"?"Sounds off":qsName(QM_SOUNDS,qsSndNow(ui))}`,lines:()=>[
+    {k:"theme",l:"Theme · "+(showPad()?`${padWord("L1")} / ${padWord("R1")}`:"PgUp / PgDn")+" to change",sw:1,cls:"g4",opts:qsThemeTiles(),cur:qsThemeNow()},
+    {k:"fxkeep",l:"Moving themes while you scroll",opts:[["on","Keep moving"],["off","Pause"]],cur:fxKeepOn()?"on":"off"},
+    {k:"snd",l:"Sound",opts:QM_SOUNDS,cur:qsSndNow(ui)},
     ...(qsSndNow(ui)==="melody"&&window.Sound&&Sound.song?[{k:"song",l:"Song",opts:[["next",`${(Sound.song()||{}).name||"This song"} · Next ›`]]}]:[]),
-    {k:"music",l:"Menu music",opts:QM_MUSIC,cur:mmPick()},...(mmPick()!=="off"?[{k:"mvol",l:"Music volume",opts:QM_MVOL,cur:qsMvolNow()}]:[]),
+    {k:"music",l:"Music",opts:QM_MUSIC,cur:mmPick()},...(mmPick()!=="off"?[{k:"mvol",l:"Music volume",opts:QM_MVOL,cur:qsMvolNow()}]:[]),
     {k:"boot",l:"Boot sound",opts:QM_BOOTS,cur:ui.bootSound||"chime"},{k:"intro",l:"Startup",opts:QM_INTROS,cur:introStyle()}]});
   // the shelf's own look (its logo, 3D console, boot video): straight into Customize on this shelf (it replaced the link that sat at the foot of Customize's chips)
   out.push({id:"cz3d",icon:QS_I.cube,lbl:"3D & logos",val:qsCzVal,go:1});
@@ -2550,16 +2972,21 @@ function qsRows(){const ui=qsUi(),r=qsAch(),g=qsGame(),out=[];
   if(ARTC.on&&!ARTC.stopping)out.push({id:"artrun",icon:QS_I.image,lbl:"Box art download",val:artCardText,lines:()=>[{k:"artrun",opts:[...(api.pauseCovers?[ARTC.paused?["resume","Resume"]:["pause","Pause"]]:[]),...(api.cancelCovers?[["cancel","Cancel"]]:[])],big:1}]});
   out.push({sep:1});
   if(api.updateCheck&&!ANDROID)out.push({id:"upd",icon:QS_I.info,lbl:"Updates",val:qsUpdVal}); // (beta.4) check for a newer beta from here
+  /* (beta.14) Windows with Seamless play: Full screen or Window, as Settings → Screen & TV and F11 */
+  if(qsScrOn())out.push({id:"scr",icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="1.8"/><path d="M9 20h6M12 16.5V20"/></svg>',lbl:"Screen",val:()=>qsScr()==="window"?"Window":"Full screen",
+    lines:()=>[{k:"scr",l:"Screen mode · F11 switches too",opts:[["full","Full screen"],["window","Window"]],cur:qsScr()}]});
   out.push({id:"set",icon:QS_I.gear,lbl:"Settings",val:()=>"",go:1});
   out.push({id:"pow",icon:QS_I.power,lbl:"Power",val:()=>"",lines:()=>[{k:"pow",opts:(api.powerOptions&&api.powerOptions())||[["quit","Exit (T)rustyShelf"],["sleep","Sleep"],["restart","Restart PC",1],["shutdown","Shut down",1]],big:1}]});
+  /* (beta.14) Kid mode: no Art Studio, looks, 3D & logos or updates, and Power only sleeps (Settings stays: it asks for the PIN) */
+  if(kidOn())return out.filter(x=>!x.id||!/^(studio|cust|cz3d|upd|scr)$/.test(x.id)).map(x=>x.id==="pow"?{...x,lines:()=>[{k:"pow",opts:[["sleep","Sleep"]],big:1}]}:x);
   return out}
 // Android (0.3.2): Museum, Art Studio and Trophies as the top three, a divider, then Customize (theme, background,
 // startup), Assets (the shelf's logo, 3D console, boot video), Sounds (with the volume) and Sort & filter. Same rows and
 // lines as on Windows, only regrouped: the sound choices move out of Customize into Sounds
 function qsAndroidOrder(out,ui){const by=id=>out.find(x=>x.id===id),cust=by("cust"),cz=by("cz3d"),acts=out.filter(x=>x.id==="acts");
   if(cust){const all=cust.lines;cust.lines=()=>all().filter(l=>!/^(snd|song|music|mvol|boot)$/.test(l.k));cust.val=()=>qsName(QM_THEMES,qsThemeNow());
-    out.push({id:"snds",icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/></svg>',lbl:"Sounds",val:()=>qsSndNow(ui)==="off"?"Sounds off":qsName(QM_SOUNDS,qsSndNow(ui))+" · Music: "+qsName(QM_MUSIC,mmPick()),lines:()=>all().filter(l=>/^(snd|song|music|mvol|boot)$/.test(l.k))})}
-  if(cz)cz.lbl="Assets";
+    out.push({id:"snds",icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/></svg>',lbl:"Sounds",val:()=>qsName(QM_SOUNDS,ui.soundTheme||"aero")+" · Music: "+qsName(QM_MUSIC,mmPick()),lines:()=>all().filter(l=>/^(snd|song|music|mvol|boot)$/.test(l.k))})}
+  if(cz)cz.lbl="Assets";if(cust)cust.lbl="Customize"; /* (beta.14: the sounds live in their own row here, so this one keeps its name) */
   const order=["find","mus","studio","ach",null,"cust","cz3d","snds","vol","sort"],rows=[...acts];
   for(const id of order){if(id===null){rows.push({sep:1});continue}const x=by(id);if(x)rows.push(x)}
   out.length=0;out.push(...rows)}
@@ -2571,10 +2998,11 @@ function qsRender(){const L=qsEl.querySelector(".qm-list");[...L.children].forEa
   qsRows().forEach(r=>{
     if(r.sep){L.appendChild(Object.assign(document.createElement("div"),{className:"qm-sep"}));return}
     if(r.id==="acts"){const a=document.createElement("div");a.className="qm-acts";const fav=isFav(g),canArt=(g.kind==="rom"&&!!(api.artStudio||api.chooseArt))||(g.kind==="steam"&&!!api.pcCoverOptions); /* (beta.10) Steam and custom games too: their cover picker */
-      [["fav",fav?"Favorited":"Favorite",QS_I.heart],["det","Details",QS_I.info],...(canArt?[["art","Box art",QS_I.image]]:[]),["hide","Hide",QS_I.hide]].forEach(([k,l,ic],i)=>{
+      [r.lines?["add","Add to…",QS_PLUS]:["fav",fav?"Favorited":"Favorite",QS_I.heart],["det","Details",QS_I.info],...(canArt&&!kidOn()?[["art","Box art",QS_I.image]]:[]),...(kidOn()?[]:[["hide","Hide",QS_I.hide]])].forEach( /* (beta.14: not in Kid mode) */([k,l,ic],i)=>{
         const b=document.createElement("button");b.type="button";b.className="qm-act"+(k==="fav"&&fav?" faved":"");b.dataset.k=k;b.innerHTML=ic+`<span>${qsEsc(l)}</span>`;
-        b.addEventListener("pointerenter",()=>{if(qm.sub!=null)return;qm.r=0;qm.ac=i;qsPaint()});b.addEventListener("click",()=>{setInput("pointer");if(qm.sub!=null)qsCollapse(true);qm.r=0;qm.ac=i;qsPaint();qsAct(k)});a.appendChild(b)});
-      L.appendChild(a);qm.rows.push({r,el:a});return}
+        b.addEventListener("pointerenter",()=>{if(qm.sub!=null)return;qm.r=0;qm.ac=i;qsPaint()});b.addEventListener("click",()=>{setInput("pointer");const was=qm.sub;if(qm.sub!=null)qsCollapse(true);qm.r=0;qm.ac=i;qsPaint();if(k==="add"&&was===0)return; /* (a second click on Add to… closes it) */qsAct(k)});a.appendChild(b)});
+      L.appendChild(a);let sub=null;if(r.lines){sub=document.createElement("div");sub.className="qm-sub";L.appendChild(sub)} /* (beta.14) Add to… opens here, under the buttons */
+      qm.rows.push({r,el:a,sub});return}
     const e=document.createElement("div");e.className="qm-row";e.setAttribute("role","menuitem");
     if(r.id==="vol"){const v=Math.round(curVol()*100);e.innerHTML=`${v?QS_I.vol:QS_I.mute}<span class="qm-lbl">${r.lbl}</span><span class="qm-vbar"><i style="width:${v}%"></i><b style="left:${v}%"></b></span><span class="qm-num">${v?v+"%":"Muted"}</span>`;
       e.querySelector(".qm-vbar").addEventListener("pointerdown",ev=>{const rc=ev.currentTarget.getBoundingClientRect();setVol((ev.clientX-rc.left)/rc.width);qsSoft()})}
@@ -2596,8 +3024,8 @@ function qsFill(x,instant){const inn=document.createElement("div");inn.className
     if(ln.note){d.innerHTML=`<div class="qm-note">${qsEsc(ln.note)}</div>`;inn.appendChild(d);return}
     if(ln.info){const r=qsAch(),g=qsGame(),p=r&&r.total?Math.round(r.earned/r.total*100):0,pr=RA.profile;
       d.innerHTML=`<div class="qm-trow"><div class="qm-ring" style="--p:${p}"><b>${pr&&pr.pic?`<img alt="" src="${qsEsc(pr.pic)}">`:"🏆"}</b></div><div style="min-width:0"><div class="qm-tt">${r&&r.total?(r.mastered==="mastered"?"★ Mastered · ":"")+`${r.earned} of ${r.total} unlocked`:g?qsAchNone(g):"Your trophies"}</div><div class="qm-ts">${qsEsc(pr?`${pr.user} · ${pr.points.toLocaleString()} points`:"Signed in")}</div></div></div>`;inn.appendChild(d);return}
-    if(ln.l)d.innerHTML=`<div class="qm-ll">${qsEsc(ln.l)}</div>`;const o=document.createElement("div");o.className="qm-opts";const arr=[];
-    ln.opts.forEach(([v,l,hold])=>{const b=document.createElement("button");b.type="button";b.className="qm-opt"+(ln.sw?" sw":"")+(ln.big?" big":"")+(hold?" danger":"")+(ln.cur===v?" cur":"");b.dataset.k=ln.k;b.dataset.v=v;b.title=l;if(hold)b.dataset.hold="1";
+    if(ln.l)d.innerHTML=`<div class="qm-ll">${qsEsc(ln.l)}</div>`;const o=document.createElement("div");o.className="qm-opts"+(ln.cls?" "+ln.cls:"");const arr=[];
+    ln.opts.forEach(([v,l,hold])=>{const b=document.createElement("button");b.type="button";b.className="qm-opt"+(ln.sw?" sw":"")+(ln.big?" big":"")+(hold?" danger":"")+((Array.isArray(ln.cur)?ln.cur.includes(v):ln.cur===v)?" cur":""); /* (beta.14: a line of toggles, Add to…, has several on) */b.dataset.k=ln.k;b.dataset.v=v;b.title=l;if(hold)b.dataset.hold="1";
       b.innerHTML=ln.sw?`<i style="background:${qsEsc(qsSwatch(v))}"></i><span class="qm-swl">${qsEsc(l)}</span>`:(hold?'<i class="qm-hb"></i>':"")+`<span>${qsEsc(l)}</span>`; // (1.81: theme tiles carry their names, as in Settings)
       b.addEventListener("pointerenter",()=>{const p=qsPos(b);if(p){qm.sr=p[0];qm.sc=p[1];qsPaint();qsPreview()}});
       b.addEventListener("click",()=>{setInput("pointer");const p=qsPos(b);if(p&&!b.dataset.hold){qm.sr=p[0];qm.sc=p[1];qsChoose()}});
@@ -2616,7 +3044,7 @@ function qsPaint(){if(!qsEl)return;const hl=qsEl.querySelector(".qm-hl");
   const f=qsFocusEl();
   if(ANDROID&&!qm.open)return; // closing (or built while closed): the highlight is placed when it opens, nothing to measure now
   if(qm.sub!=null){if(f){f.classList.add("on");const sw=f.classList.contains("sw")&&f.closest(".qm-line").querySelector(".qm-swname");if(sw)sw.textContent=f.title+(f.classList.contains("cur")?" · current":"")}
-    hl.classList.add("soft");hl.style.opacity="1";hl.style.transform=`translateY(${qm.rows[qm.sub].el.offsetTop}px)`}
+    hl.classList.add("soft");hl.style.opacity=qm.rows[qm.sub].r.id==="acts"?"0":"1";hl.style.transform=`translateY(${qm.rows[qm.sub].el.offsetTop}px)`} /* (beta.14: Add to…, open under the game's buttons: no row band) */
   else{const x=qm.rows[qm.r];if(x&&x.r.id!=="acts"){hl.classList.remove("soft");hl.style.opacity="1";hl.style.transform=`translateY(${x.el.offsetTop}px)`}else hl.style.opacity="0"}
   if(f)qsKeepInView(f);qsHints()}
 function qsKeepInView(el){const sc=qsEl.querySelector(".qm-scroll");if(!sc.contains(el))return;const r=el.getBoundingClientRect(),b=sc.getBoundingClientRect(),m=36;
@@ -2624,7 +3052,8 @@ function qsKeepInView(el){const sc=qsEl.querySelector(".qm-scroll");if(!sc.conta
 function qsHints(){if(!qsEl)return;const pad=showPad(),G=(p,k)=>pad?glyph(p):`<span class="g">${k}</span>`,out=[];
   if(qm.sub!=null){const f=qsFocusEl(),k=f&&f.dataset.k;out.push([G("x","Enter"),f&&f.dataset.hold?"Hold":k==="theme"||k==="bg"?"Keep":"Select"],[G("o","Esc"),"Back"])}
   else{const x=qm.rows[qm.r],id=x&&x.r.id;out.push([pad?glyph("↕"):`<span class="g">↑↓</span>`,"Move"]);if(id==="vol")out.push([pad?glyph("↔"):`<span class="g">←→</span>`,"Volume"]);
-    out.push([G("x","Enter"),x&&x.r.lines?"Open":"Select"],[G("o","Esc"),"Close"])}
+    out.push([G("x","Enter"),x&&x.r.lines&&x.r.id!=="acts"?"Open":"Select"],[G("o","Esc"),"Close"])}
+  {const cu=qm.sub!=null?qm.rows[qm.sub]:qm.rows[qm.r];if(cu&&cu.r.id==="cust"&&!kidOn())out.splice(out.length-1,0,[pad?glyph("L1")+glyph("R1"):'<span class="g">PgUp</span><span class="g">PgDn</span>',"Theme"])} /* (beta.14) LB / RB step the theme */
   qsEl.querySelector(".qm-hints").innerHTML=out.map(([k,l])=>`<span class="hint">${k}<span>${qsEsc(l)}</span></span>`).join("")}
 // (beta.10) the quick menu drawn once, unseen, while nothing else is going on: its first drawing by the graphics card
 // (the panel is hidden until opened) froze the first open for ~130 ms. Rows built for the game in front, shown at 0.4%
@@ -2632,15 +3061,22 @@ function qsHints(){if(!qsEl)return;const pad=showPad(),G=(p,k)=>pad?glyph(p):`<s
 function qmPrewarm(n=0){if(qmPrewarm.done||/[?&]noqmwarm\b/.test(location.search)||window.__bisectNoQmWarm)return;const busy=qm.open||mode!=="browse"||sysBusy()||(window.BS_BUSY&&BS_BUSY())||document.hidden;
   if(busy){if(n<6)setTimeout(()=>qmPrewarm(n+1),2000);return}qmPrewarm.done=true;
   try{qsBuild();qm.sub=null;qm.pv=null;qsRender()}catch(e){return}app.classList.add("qm-warm");
-  requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>app.classList.remove("qm-warm"))))}
-function qmOpen(){if(qm.open||(mode!=="browse"&&mode!=="details")||sysBusy())return;uiCrumb("Quick menu");qsBuild();raPrefetch(curGame());detailsBack=mode==="details"?curGame():null;if(mode==="details")closeDetails(true); /* (beta.10) back out of the menu: Details again */
+  /* (beta.12) back to hidden with no slide: leaving qm-warm ran the panel's .55 s slide-out at full opacity, so a moment after
+     start-up the whole quick menu was seen sliding away ("opens and closes by itself"). qm-cool holds it hidden for two frames */
+  requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{app.classList.add("qm-cool");app.classList.remove("qm-warm");requestAnimationFrame(()=>requestAnimationFrame(()=>app.classList.remove("qm-cool")))})))}
+function qmOpen(){if(qm.open||(mode!=="browse"&&mode!=="details")||sysBusy())return;uiCrumb("Quick menu");try{qm.openedAt=performance.now();if(api.log)api.log(`quick menu: opened ${Math.round(performance.now()/1000)} s after start (${qmHow()})`)}catch{} /* (beta.12) every open, and how (an open nobody asked for shows in the log with its cause) */qsBuild();raPrefetch(curGame());detailsBack=mode==="details"?curGame():null;if(mode==="details")closeDetails(true); /* (beta.10) back out of the menu: Details again */
   qm.open=true;qm.sub=null;qm.pv=null;qm.ac=0;qsEl.querySelector(".qm-scroll").scrollTop=0;if(!ANDROID||qm.sig!==qsSig())qsRender(); /* Android: rows already built for this game and these settings (qsFreshSoon) are kept: the press only moves the highlight and slides the panel in */qm.r=qm.rows.findIndex(x=>x.r.id===(ANDROID?"mus":"vol"));if(qm.r<0)qm.r=0; /* (Android 0.3.2: the highlight starts on the top three) */
   // Android: the menu's own rows are measured (qsPaint reads their offsetTop) before the page-wide qm-open class goes on.
   // The other way round, that read made the phone restyle and lay out the whole shelf, every case face included, right
   // there in the key press (~60% of the open's main-thread time); now the class change is styled once, in the next frame
   qsEl.setAttribute("aria-hidden","false");qsPaint();app.classList.add("qm-open");play_("panel"); // (beta.10) the Android order everywhere: qm-open only moves the panel (transform / visibility), so the measures are the same
   if(RA.on)raShelfLoad().then(()=>{if(qm.open&&qm.sub==null)qsSoft()}).catch(()=>{})}
-function qmClose(quiet){qsHoldStop();if(!qm.open)return;qsUnpreview();if(qm.sub!=null){const x=qm.rows[qm.sub];if(x&&x.sub)x.sub.style.height="0px";qm.sub=null}
+/* (beta.12) how the quick menu was just opened or closed, for the log: the input, the pad and what it holds, the mouse
+   (the Wii remote's pointer moves it) over the Menu button or not */
+function qmHow(){let held="";try{held=Object.keys(prevBtn).filter(k=>/^\d+$/.test(k)&&prevBtn[k]).join(",")}catch{}
+  const mb=$("menuBtn"),ptr=wmHand&&wmHand.el&&wmHand.el.classList.contains("on");
+  return `${inputMode}${inputMode==="pad"?", pad "+String(padName||"?").slice(0,48)+(held?", buttons down "+held:""):""}${mb&&mb.matches(":hover")?", mouse on Menu":""}${ptr?", Wii pointer on screen":""}`}
+function qmClose(quiet){qsHoldStop();if(!qm.open)return;try{const ms=performance.now()-(qm.openedAt||0);if(ms<1500&&api.log)api.log(`quick menu: closed again after ${Math.round(ms)} ms (${qmHow()})`)}catch{}qsUnpreview();if(qm.sub!=null){const x=qm.rows[qm.sub];if(x&&x.sub)x.sub.style.height="0px";qm.sub=null}
   qm.open=false;if(ANDROID){if(qsEl)qsEl.setAttribute("aria-hidden","true");qsPaint();app.classList.remove("qm-open")}else{app.classList.remove("qm-open");if(qsEl)qsEl.setAttribute("aria-hidden","true");qsPaint()}if(!quiet)play_("back");renderHints();
   if(quiet)detailsBack=null;else setTimeout(detailsReturn,0)} /* Android: measured before the page-wide class change (see qmOpen). (beta.10) Backed out: Details again if they were open; after this key's own shortcut, if any, had its go */
 function qsSoft(){if(!qm.open)return;const s=[qm.r,qm.sub,qm.sr,qm.sc,qm.ac],sc=qsEl.querySelector(".qm-scroll").scrollTop,rid=qm.rows[qm.r]&&qm.rows[qm.r].r.id,sid=qm.sub!=null&&qm.rows[qm.sub]?qm.rows[qm.sub].r.id:null;
@@ -2667,7 +3103,11 @@ function qsMoveH(d){qsHoldStop();
   const x=qm.rows[qm.r];if(!x)return;
   if(x.r.id==="acts"){const n=x.el.children.length,nc=qm.ac+d;if(nc<0||nc>=n){qsBump(x.el.children[qm.ac]);return}qm.ac=nc;play_("tick",{dir:d});qsPaint();return}
   if(x.r.id==="vol"){setVol(curVol()+d*.05);play_("tick",{dir:d});qsSoft();return}
-  if(d>0)qsPick();else qsBump(x.el)}
+  /* (beta.14) → only opens a section in place (Theme, Sounds…); a row that leaves the menu (Settings, the museum, Find…) or does
+     something (the update check) waits for A, so moving along the menu never drops you into Settings by accident */
+  if(d>0&&x.r.lines&&!qsLeaves(x.r))qsPick();else qsBump(x.el)}
+function qsLeaves(r){if(/^(upd|set|mus|find|studio|cz3d)$/.test(r.id))return true;
+  if(r.id==="ach"&&RA.on){const g=qsGame(),s=g&&shelfFor(g);return !!(g&&g.kind==="rom"&&raHas(s)&&RA.game.get(s.id+"|"+g.title)!==false)}return false}
 // (beta.4) Quick menu → Updates: A checks the beta page now (not the 6-hour copy); once a newer beta is found, A opens its
 // download page in the browser. Windows only (the update check is the Windows build's)
 let qsUpd={state:"",latest:"",cur:"",url:""};
@@ -2685,7 +3125,7 @@ function qsPick(){const x=qm.rows[qm.r];if(!x)return;const r=x.r;
   if(r.id==="set"){qmClose(true);play_("open");Setup.open();return}
   if(r.id==="mus"){qmClose(true);openMuseum();return}
   if(r.id==="find"){qmClose(true);if(window.BS_FIND)BS_FIND.open();return} /* (beta.12) Find a game */
-  if(r.id==="ach"&&RA.on){const g=qsGame(),s=g&&shelfFor(g);if(g&&g.kind==="rom"&&raHas(s)&&RA.game.get(s.id+"|"+g.title)!==false){qmClose(true);play_("open");openAchievements();return}} /* (upstream beta.11) signed in, on a console RetroAchievements covers: straight to this game's set, earned or not (the row opens only when there's nothing to show) */
+  if(r.id==="ach"&&RA.on){const g=qsGame(),s=g&&shelfFor(g);if(g&&g.kind==="rom"&&raHas(s)&&RA.game.get(s.id+"|"+g.title)!==false){qmClose(true);play_("open");openAchievements();return}} /* (beta.11) signed in, on a console RetroAchievements covers: straight to this game's set, earned or not (the row opens only when there's nothing to show) */
   if(r.id==="studio"){const g=qsGame();qmClose(true);if(g&&ANDROID){play_("panel");Setup.open({page:"artstudio",systemId:shelfFor(g).id});return} /* (Android: the console's whole studio) */if(g)artStudioFor(g);return}
   if(r.id==="cz3d"){const e=qsCzShelf();qmClose(true);play_("open");if(e)custSel=e[0];czPick=null;openCustomize();return}
   if(!r.lines)return;if(qm.sub===qm.r){qsCollapse();return}
@@ -2701,7 +3141,9 @@ function qsCollapse(quiet){if(qm.sub==null)return;qsHoldStop();qsUnpreview();con
 let qsThemeT=0;
 function qsTintNow(v){const g=curGame(),t=THEMES[v],L=document.querySelector("#bgA.on .tint,#bgB.on .tint");if(!g||!t||!L)return;try{L.style.background=t.tint(shelfHue(g),g,shelfPos())}catch{}}
 function qsPreview(){const f=qm.sub!=null&&qsFocusEl(),k=f&&f.dataset.k;
-  if(k==="theme"){if(qm.pv&&qm.pv.k==="bg"){bgOverride=null}qm.pv={k};const v=f.dataset.v;if(themeOverride!==v){themeOverride=v;qsTintNow(v);clearTimeout(qsThemeT);
+  if(k==="theme"){if(qm.pv&&qm.pv.k==="bg"){bgOverride=null}const v=f.dataset.v;
+    if(themeOverride==null&&v===qsThemeNow()){qm.pv=null;return} /* (beta.14) landing on the theme you have (as Look & sound opens): nothing to preview, so the whole theme isn't applied again */
+    qm.pv={k};if(themeOverride!==v){themeOverride=v;qsTintNow(v);clearTimeout(qsThemeT);
       qsThemeT=setTimeout(()=>{qsThemeT=0;if(qm.pv&&qm.pv.k==="theme"&&themeOverride===v){applyTheme();updateBg()}},150)}}
   else if(k==="bg"){if(qm.pv&&qm.pv.k==="theme"){clearTimeout(qsThemeT);qsThemeT=0;themeOverride=null;applyTheme()}qm.pv={k};if(bgOverride!==f.dataset.v){bgOverride=f.dataset.v;updateBg()}}
   else qsUnpreview()}
@@ -2710,28 +3152,74 @@ function qsChoose(){const f=qsFocusEl();if(!f)return;const k=f.dataset.k,v=f.dat
   if(f.dataset.hold){qsHoldStart(f);return}
   if(k==="artrun"){artCmd(v);return} // (beta.10) the background box art run
   if(k==="epdl"){EPDL.cmd(v);return} // ((T)rustyShelf) the Epic downloads
+  if(k==="addto"){addPick(qsGame(),v);return} /* (beta.14) + Add to… */
   if(k==="go"){qmClose(true);play_("open");if(v==="achg")openAchievements();else if(v==="rasetup")Setup.open({page:"ra"});return}
   if(k==="pow"){qmClose(true);if(v==="quit")api.quit("quick menu: Power → Exit");else if(api.power)api.power(v);return} // Windows: sleep (restart / shut down are held); Android: its own options
   if(k==="song"){if(window.Sound&&Sound.nextSong){Sound.nextSong("shelf");play_("tick",{dir:1})}qsSoft();return}
-  if(k==="theme"){clearTimeout(qsThemeT);qsThemeT=0;ui.theme=v;themeOverride=null;qm.pv=null;applyTheme();updateBg();play_("open")}
+  if(k==="themes"){qmClose(true);if(window.BS_THEMES)BS_THEMES.open({from:"qm"});return} /* (beta.14) the Themes page */
+  if(k==="scr"){if(v!==qsScr()){ui.screenMode=v;play_("open");Promise.resolve(api.setScreenMode(v)).catch(e=>toast((e&&e.message)||"Couldn't switch the screen mode"))}qsSoft();return} /* (beta.14) main.js keeps it and switches the window */
+  if(k==="theme"){clearTimeout(qsThemeT);qsThemeT=0;qsThemeKeep(v);themeOverride=null;qm.pv=null;applyTheme();updateBg();play_("open")}
   else if(k==="bg"){ui.background=v;bgOverride=null;qm.pv=null;updateBg();play_("open")}
   else if(k==="snd"){if(v==="off"){ui.sound=false;soundOn=false;if(window.Sound)Sound.set({enabled:false})}else{ui.sound=true;soundOn=true;ui.soundTheme=v;if(window.Sound){Sound.set({enabled:true,theme:v});Sound.play("open")}}musTvVol()} /* (beta.11) Off: the interface sounds (Settings → Sound → Interface sounds) */
   else if(k==="music"){ui.music=v;mmTrack=null;ambient(mmWant);play_(v==="off"?"back":"open")}
   else if(k==="mvol"){ui.musicLevel=+v;mmLevel=null;ambient(mmWant);play_("tick",{dir:1})}
   else if(k==="boot"){ui.bootSound=v;if(window.Sound){Sound.set({boot:v});Sound.play("boot")}}
+  else if(k==="fxkeep"){ui.themeKeepMoving=v==="on";play_("tick",{dir:1})} /* (beta.14, Windows) Settings → Look → Keep themes moving while you scroll */
   else if(k==="intro"){ui.bootIntro=v;try{localStorage.setItem("bootIntro",v)}catch{}play_("tick",{dir:1});toast(v==="off"?"(T)rustyShelf will start without the logo":"Shows the next time (T)rustyShelf starts")}
   else if(k==="sort"||k==="filter"){pickSort(k==="sort"?0:1,v);qsSoft();return}
   if(k!=="sort"&&k!=="filter")qmSave();qsSoft()}
 function qsAct(k){const g=qsGame();if(!g)return;
   if(k==="fav"){toggleFav().then(()=>qsSoft());return}
+  if(k==="add"){const x=qm.rows[0];if(!x||x.r.id!=="acts"||!x.sub)return;if(qm.sub===0){qsCollapse();return}if(qm.sub!=null)qsCollapse(true); /* (beta.14) + Add to…: its list opens under the buttons */
+    qm.r=0;qm.sub=0;qm.sr=0;qm.sc=0;qsFill(x,false);play_("tick",{dir:1});qsPaint();return}
   if(k==="det"){qmClose(true);openDetails();return}
   if(k==="hide"){qmClose(true);hideGame(g);return}
   if(k==="art"){qmClose(true);if(g.kind==="steam"&&api.pcCoverOptions)pcCoverOpen(g);else if(api.artStudio&&g.kind==="rom"&&g.file)artStudioFor(g);else qsChooseArt(g)}} /* (beta.10: a PC game: its cover picker, to choose a front) */ /* Box art: straight to this game in the Art Studio picker (My picture… is there for a file of your own) */
 // Box art: pick an image for this game's front cover (the old one is kept in a "replaced" folder beside the art)
 // One game's Art Studio. The Android build brings its own handheld-sized studio (web-extras/android-studio.js: a row per
 // part, big pictures, the bottom screen as a touch companion); everywhere else it's the Settings picker, as before.
-function artStudioFor(g){const sh=shelfFor(g);play_("panel");if(window.BS_STUDIO&&BS_STUDIO.open({systemId:sh.id,file:g.file,title:g.title,id:g.id,game:g}))return;Setup.open({page:"artgame",systemId:sh.id,file:g.file,title:g.title})}
-async function qsChooseArt(g){if(g&&g.kind==="steam"&&api.pcCoverOptions){pcCoverOpen(g);return} /* (beta.5) PC games: the cover picker */if(!api.chooseArt)return;try{const r=await api.chooseArt(g.id);if(r&&r.ok){play_("toast");toast(`New box art for ${g.title}`)}}catch(e){toast(String(e&&e.message||e))}}
+function artStudioFor(g){if(kidBlock())return;const sh=shelfFor(g);play_("panel");if(window.BS_STUDIO&&BS_STUDIO.open({systemId:sh.id,file:g.file,title:g.title,id:g.id,game:g}))return;Setup.open({page:"artgame",systemId:sh.id,file:g.file,title:g.title})}
+/* (beta.14, Windows / Linux, not in Kid mode) + Add to…, for any game (a ROM, a Steam or store game, one added by hand): one
+   list of toggles that opens in place, from the quick menu's game buttons or Details' ··· (addFromDetails).
+   Favourites (the ♡ it replaced); My shelves (cfg.ui.collections, the ones you pick games for) and + New shelf… (Settings'
+   My shelves page for this game, its New shelf row being typed into, so the controller gets the on-screen keyboard); the
+   console shelves you have, then PC and Custom (cfg.ui.shelfAdds, see addsInto: the game shows there and on its own shelf,
+   and still starts as it does on its own). Its own shelf is ticked and stays so. Each choice is saved at once; the shelves
+   are made again from the last scan (no rescan) */
+const QS_PLUS='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+function addCan(g){return !ANDROID&&!kidOn()&&!!g&&isGame(g)&&!!cfgInfo&&!!api.saveConfig}
+function addOwn(g){const s=shelfFor(g);return s&&s.kind!=="home"?s:null}
+function addTargets(){const out=[],seen=new Set();for(const s of allShelves){if(!s||s.kind!=="console"||seen.has(s.id))continue;seen.add(s.id);out.push([s.id,String(s.name||s.id)])}
+  return [...out,["pc","PC"],["custom","Custom"]]}
+function addLines(g){const ui=cfgInfo.config.ui,gid=String(g.id),fav=isFav(g),own=addOwn(g),M=addsMap()||{},tk=(on,l)=>(on?"✓ ":"")+l;
+  const cols=(Array.isArray(ui.collections)?ui.collections:[]).filter(c=>c&&c.id&&Array.isArray(c.ids)&&!(c.rule&&c.rule.kind)); /* (a shelf that fills itself isn't picked for) */
+  const colOn=cols.filter(c=>c.ids.map(String).includes(gid)).map(c=>"col:"+c.id),T=addTargets();
+  const shOn=T.filter(([id])=>(own&&own.id===id)||(Array.isArray(M[id])&&M[id].map(String).includes(gid))).map(([id])=>"sh:"+id);
+  return [{k:"addto",l:"Favourites",opts:[["fav",fav?"✓ Favourites":"♡ Favourites"]],cur:fav?["fav"]:[]},
+    {k:"addto",l:"My shelves",opts:[...cols.map(c=>["col:"+c.id,tk(colOn.includes("col:"+c.id),String(c.name||"Shelf"))]),["colnew","+ New shelf…"]],cur:colOn},
+    {k:"addto",l:"Console shelves · it stays on its own too",opts:T.map(([id,n])=>["sh:"+id,tk(shOn.includes("sh:"+id),own&&own.id===id?n+" · its own":n)]),cur:shOn}]}
+let addBusy=false;
+async function addPick(g,v){if(!addCan(g)||addBusy||!v)return;const ui=cfgInfo.config.ui,gid=String(g.id);
+  if(v==="fav"){await toggleFav();qsSoft();return}
+  if(v==="colnew"){if(!window.Setup)return;qmClose(true);play_("panel");Setup.open({page:"collections",id:g.id,title:g.title,newShelf:true});return}
+  if(v.startsWith("col:")){const c=(Array.isArray(ui.collections)?ui.collections:[]).find(x=>x&&"col:"+x.id===v);if(!c||!Array.isArray(c.ids))return;
+    const i=c.ids.map(String).indexOf(gid),on=i<0;if(on)c.ids.push(gid);else c.ids.splice(i,1);
+    play_(on?"toast":"back");toast(on?`Added to ${c.name}`:`Removed from ${c.name}`);try{await api.saveConfig(cfgInfo.config)}catch{}reHome();qsSoft();return}
+  if(!v.startsWith("sh:"))return;const id=v.slice(3),own=addOwn(g),name=(addTargets().find(x=>x[0]===id)||[id,id])[1];
+  if(own&&own.id===id){play_("error");toast(`${name} is its own shelf: it always shows there`);return}
+  if(!/^[a-z0-9_-]{1,24}$/.test(id))return;
+  const M=addsMap()||(ui.shelfAdds={}),L=Array.isArray(M[id])?M[id]:(M[id]=[]),i=L.map(String).indexOf(gid),on=i<0;
+  if(on){if(L.length>=2000){toast(`${name} can't take more games`);return}L.push(gid)}else{L.splice(i,1);if(!L.length)delete M[id]}
+  play_(on?"toast":"back");toast(on?`Added to ${name}`:`Removed from ${name}`);
+  // taken off the shelf you're looking at it on: the shelf lands on its neighbour (as hiding a game does), the menu closes
+  const s=cur(),here=!on&&s&&s.id===id&&s._adds&&s._adds.has(rawItem());if(here){const it=s.items,k=it.indexOf(rawItem()),nb=it[k+1]||it[k-1];if(nb)sel=it.indexOf(nb);qmClose(true)}
+  addBusy=true;try{await api.saveConfig(cfgInfo.config)}catch{}
+  try{if(lastLib){if(mode==="browse"||mode==="details")await refresh(true,lastLib);else pendingLib=lastLib}}finally{addBusy=false}
+  if(qm.open)qsSoft()}
+// Details' ··· → Add to…: the quick menu opens straight at the list (B goes back to Details, as it does from the menu)
+function addFromDetails(){const g=curGame();if(!addCan(g)||mode!=="details")return;qmOpen();if(!qm.open)return;const x=qm.rows[0];if(!x||x.r.id!=="acts"||!x.sub)return;
+  const i=[...x.el.children].findIndex(b=>b.dataset.k==="add");if(i<0)return;qm.r=0;qm.ac=i;qsAct("add")}
+async function qsChooseArt(g){if(kidBlock())return;if(g&&g.kind==="steam"&&api.pcCoverOptions){pcCoverOpen(g);return} /* (beta.5) PC games: the cover picker */if(!api.chooseArt)return;try{const r=await api.chooseArt(g.id);if(r&&r.ok){play_("toast");toast(`New box art for ${g.title}`)}}catch(e){toast(String(e&&e.message||e))}}
 let qsHr=0;
 function qsHoldStart(b){if(qsHr)return;const t0=performance.now(),bar=b.querySelector(".qm-hb");
   const step=t=>{const k=Math.min(1,Math.max(0,(t-t0)/1000));if(bar)bar.style.width=k*100+"%";if(k>=1){qsHr=0;const kind=b.dataset.v;qmClose(true);toast(kind==="shutdown"?"Shutting down…":"Restarting…");if(api.power)api.power(kind);return}qsHr=requestAnimationFrame(step)};qsHr=requestAnimationFrame(step)}
@@ -2750,7 +3238,7 @@ function paintMenuGlyph(){const g=$("menuGlyph");if(!g)return;const h=showPad()?
 $("menuBtn").addEventListener("click",e=>{e.stopPropagation();setInput("pointer");qm.open?qmClose():qmOpen()});
 addEventListener("keydown",e=>{if(!qm.open||(window.BS_TOUR&&BS_TOUR.on()))return;if(mode!=="browse"&&mode!=="details"){qmClose(true);return} /* something else took over (Settings, a launch): the menu goes, the key is theirs */const k=e.key;const eat=()=>{e.preventDefault();e.stopImmediatePropagation()};setInput("kbd");
   if(k==="ArrowLeft"||k==="ArrowRight"){eat();qmSide(k==="ArrowRight"?1:-1)}else if(k==="ArrowDown"||k==="ArrowUp"){eat();qmMove(k==="ArrowDown"?1:-1)}
-  else if(k==="Enter"||k===" "){eat();if(!e.repeat)qmPick()}else if(k==="Escape"||k==="Backspace"){eat();qmBack()}else if(k==="Tab"){eat();qmClose()}else if(k.length===1||/^F\d/.test(k)||/^(PageUp|PageDown|Home|End)$/.test(k))qmClose()},true); // a shortcut (M, G, S…) closes the Quick Shelf and does its thing
+  else if(k==="Enter"||k===" "){eat();if(!e.repeat)qmPick()}else if(k==="Escape"||k==="Backspace"){eat();qmBack()}else if(k==="Tab"){eat();qmClose()}else if(k==="PageUp"||k==="PageDown"){eat();qsThemeStep(k==="PageDown"?1:-1)} /* (beta.14) the theme, as LB / RB */else if(k.length===1||/^F\d/.test(k)||/^(PageUp|PageDown|Home|End)$/.test(k))qmClose()},true); // a shortcut (M, G, S…) closes the Quick Shelf and does its thing
 addEventListener("keyup",e=>{if(e.key==="Enter"||e.key===" ")qsHoldStop()},true);
 addEventListener("pointerup",()=>{if(qsHr)qsHoldStop()},true);addEventListener("pointercancel",()=>{if(qsHr)qsHoldStop()},true); // letting go of the mouse early cancels a held Restart / Shut down
 let qmEatClick=0;addEventListener("pointerdown",e=>{if(qm.open&&!e.target.closest("#quickMenu,#menuBtn,#toast,#bsTour")){qmEatClick=performance.now();qmClose()}},true);
@@ -2880,6 +3368,9 @@ function companionStep(){const c=compPlay;if(!c)return;if(performance.now()>c.un
   if(window.BS_FIND&&BS_FIND.isOpen()){BS_FIND.close();return again(200)} /* (upstream beta.12) Find a game closes, then the game starts */
   if(mode==="museum"){closeMuseum();return again(500)}if(mode==="inspect"){closeInspect();return again(400)}
   if(mode==="sort"){closeSort();return again(200)}if(mode==="achv"){closeAchievements();return again(200)}if(mode==="customize"){closeCustomize();return again(300)}
+  if(mode==="note"){noteClose();return again(300)} /* a card on the shelf (update, What's new): it goes, the game starts (Play used to be dropped) */
+  if(window.BS_TOUR&&BS_TOUR.on()){BS_TOUR.end();return again(400)}
+  if(mode==="build"){bpDone(null);return again(300)}if(mode==="cover"){cpDone();return again(300)} /* (beta.12) the Switch 2 build list / a cover picker open: they close, then the game starts (Play was dropped) */
   if(qm.open)qmClose(true);
   const si=shelves.findIndex(s=>s.id===c.p.shelf),sh=shelves[si],has=L=>(L||[]).find(x=>x&&x.id===c.p.id),g=sh&&(has(sh.items)||has(sh.games));compPlay=null;
   if(!g){toast(`${c.p.title||"That game"} isn't on the shelf right now`);return}
@@ -3084,7 +3575,17 @@ function libCover(d){if(!libCovers.has(d.id))libCovers.set(d.id,(d.kind==="movie
 const rdr={open:false,item:null,src:null,doc:null,n:0,s:0,zoom:1,px:0,py:0,cache:new Map(),gen:0,dual:true};
 function rdrEl(){let el=document.getElementById("libReader");if(!el){el=document.createElement("div");el.id="libReader";el.className="lib-reader";el.setAttribute("aria-hidden","true");
   el.innerHTML='<div class="lr-top"><div class="lr-title"></div><div class="lr-page"></div></div><div class="lr-stage"><div class="lr-pages"></div><div class="lr-wait">Loading…</div></div><nav class="hints lr-hints"></nav>';
-  el.querySelector(".lr-stage").addEventListener("click",e=>{if(e.target.closest(".lr-hints"))return;rdrTurn(e.clientX<innerWidth/2?-1:1)});
+  /* (beta.12) as the manual reader: a tap at a side turns the page (not zoomed in); a double tap zooms in there and back
+     out; zoomed in, a finger or the mouse drags the page around */
+  {const stg=el.querySelector(".lr-stage");let dr=null,tapT=0,tapAt=0,tx=0,ty=0;
+    /* (a second finger, or the zoom changing while the finger is down, means a pinch: never a tap that turns the page;
+       only the main mouse button counts) */
+    stg.addEventListener("pointerdown",e=>{if(e.button>0||e.target.closest(".lr-hints")||(window.BS_PINCH&&BS_PINCH.active()))return;if(dr&&dr.id!==e.pointerId){dr=null;return}dr={id:e.pointerId,t0:performance.now(),x:e.clientX,y:e.clientY,moved:false}});
+    addEventListener("pointermove",e=>{if(!dr||!rdr.open||(window.BS_PINCH&&BS_PINCH.active()))return;const dx=e.clientX-dr.x,dy=e.clientY-dr.y;if(Math.abs(dx)+Math.abs(dy)>6)dr.moved=true;if(dr.moved&&rdr.zoom>1){rdrPan(-dx,-dy);dr.x=e.clientX;dr.y=e.clientY}});
+    addEventListener("pointerup",e=>{const d=dr;if(d&&e.pointerId!==d.id)return;dr=null;if(!d||d.moved||!rdr.open||e.target.closest(".lr-hints")||(rdr.zAt||0)>d.t0)return;const t=performance.now(),x=e.clientX,y=e.clientY;
+      if(e.pointerType==="mouse"){if(rdr.zoom<=1)rdrTurn(x<innerWidth/2?-1:1);return} /* (a mouse click turns at once, as before) */
+      if(t-tapAt<300&&Math.abs(x-tx)<40&&Math.abs(y-ty)<40){clearTimeout(tapT);tapAt=0;const z=BS_TOUCH.zoom&&BS_TOUCH.zoom();if(z&&z.set){z.set(rdr.zoom>1?1:2);play_("tick")}return}
+      tapAt=t;tx=x;ty=y;clearTimeout(tapT);tapT=setTimeout(()=>{if(rdr.open&&rdr.zoom<=1)rdrTurn(x<innerWidth/2?-1:1)},260)})}
   el.addEventListener("wheel",e=>{e.preventDefault();rdrZoom(e.deltaY<0?1:-1)},{passive:false});
   document.body.appendChild(el)}return el}
 const rdrSpread=s=>!rdr.dual?[s,-1]:s===0?[-1,0]:[2*s-1,2*s<rdr.n?2*s:-1];
@@ -3094,7 +3595,7 @@ async function libOpen(d,insert){
   if(d&&d.kind==="movie"&&!insert){museumWatch(d);return}
   if(rdr.open)return;const el=rdrEl();rdr.open=true;rdr.item=d;rdr.s=0;rdr.zoom=1;rdr.px=rdr.py=0;rdr.n=0;rdr.cache.clear();const gen=++rdr.gen;
   el.querySelector(".lr-title").textContent=d.title+(d.kind==="movie"?" · Insert":d.series?` · ${d.series}`:"");el.querySelector(".lr-page").textContent="";el.querySelector(".lr-pages").innerHTML="";el.querySelector(".lr-wait").textContent="Opening…";el.classList.add("on","waiting");el.setAttribute("aria-hidden","false");
-  rdrHints();play_("flip");Museum.setPaused&&Museum.setPaused(true,"reader");el.classList.remove("has-ph");
+  rdrHints();play_("flip");Museum.setPaused&&Museum.setPaused(true,"reader");el.classList.remove("has-ph");bsCtxSoon();
   // (beta.11) its saved cover shows at once as the first page while the file opens (a big PDF takes a second or two);
   // the real page replaces it (rdrBook writes over .lr-pages)
   if(d.kind!=="movie")libCover(d).then(u=>{if(!u||gen!==rdr.gen||rdr.failed===gen||!el.classList.contains("waiting")||rdr.s>0)return;const box=el.querySelector(".lr-pages");if(box.querySelector(".lr-book"))return;
@@ -3107,7 +3608,7 @@ async function libOpen(d,insert){
     if(!rdr.n)throw new Error("No pages found");
     rdrLayout();rdrShow()}
   catch(e){if(gen!==rdr.gen)return;rdr.failed=gen;el.classList.remove("has-ph");{const bx=el.querySelector(".lr-pages");if(bx&&!bx.querySelector(".lr-book"))bx.textContent=""} /* (beta.11: the stand-in cover goes, so it doesn't look opened) */el.querySelector(".lr-wait").textContent="Couldn't open this one: "+(e&&e.message||e);api.log&&api.log("reader: "+(e&&e.message))}}
-function libClose(){if(!rdr.open)return;rdr.open=false;rdr.gen++;clearTimeout(rdrZoomT);if(rdr.anim)rdr.anim.forEach(x=>{try{x.finish()}catch{}});rdr.turning=false;rdr.queued=null;const el=rdrEl();el.classList.remove("on","waiting","has-ph");el.setAttribute("aria-hidden","true");el.querySelector(".lr-pages").innerHTML="";rdr.cache.forEach(c=>{c.width=c.height=0});rdr.cache.clear();if(rdr.doc){try{rdr.doc.destroy()}catch{}rdr.doc=null}rdr.src=null;Museum.setPaused&&Museum.setPaused(false,"reader");play_("back");renderMusHints()}
+function libClose(){if(!rdr.open)return;rdr.open=false;rdr.gen++;clearTimeout(rdrZoomT);if(rdr.anim)rdr.anim.forEach(x=>{try{x.finish()}catch{}});rdr.turning=false;rdr.queued=null;const el=rdrEl();el.classList.remove("on","waiting","has-ph");el.setAttribute("aria-hidden","true");el.querySelector(".lr-pages").innerHTML="";rdr.cache.forEach(c=>{c.width=c.height=0});rdr.cache.clear();if(rdr.doc){try{rdr.doc.destroy()}catch{}rdr.doc=null}rdr.src=null;Museum.setPaused&&Museum.setPaused(false,"reader");play_("back");renderMusHints();bsCtxSoon()}
 function rdrLayout(){const was=rdrSpread(rdr.s)[0];rdr.dual=innerWidth/innerHeight>1.15;if(rdr.dual){rdr.s=was<=0?0:Math.ceil(was/2)}else rdr.s=Math.max(0,was)}
 // one page drawn at height h (CSS px × devicePixelRatio, capped); kept by "index@height", the last 8 only
 const rdrLoading=new Map();
@@ -3130,12 +3631,12 @@ function rdrShift(L,R){return !rdr.dual?"0%":L<0?"-25%":R<0?"25%":"0%"}
 function rdrPx(){const st=rdrEl().querySelector(".lr-stage").getBoundingClientRect();return Math.min(3600,Math.round(st.height*rdr.zoom*Math.min(2,devicePixelRatio||1)))}
 async function rdrShow(){
   const el=rdrEl(),gen=rdr.gen,s=rdr.s,[L,R]=rdrSpread(s),h=rdrPx();
-  el.querySelector(".lr-page").textContent=rdrLabel();
+  el.querySelector(".lr-page").textContent=rdrLabel();bsCtxSoon();
   try{const [cl,cr]=await Promise.all([L,R].map(i=>i>=0&&i<rdr.n?rdrPage(i,h).catch(()=>null):null));if(gen!==rdr.gen||s!==rdr.s||rdr.turning)return;if(!cl&&!cr)throw new Error("no page");
     const b=rdrBook(),c0=cr||cl;b.classList.toggle("lr-one",!rdr.dual);if(c0)b.style.aspectRatio=String((rdr.dual?2:1)*c0.width/c0.height);
     if(rdr.dual){rdrPut(b.querySelector(".lr-slot.l"),cl);rdrPut(b.querySelector(".lr-slot.r"),cr)}else{rdrPut(b.querySelector(".lr-slot.l"),cl);rdrPut(b.querySelector(".lr-slot.r"),null)}
-    b.style.transform=`translateX(${rdrShift(L,R)})`;b.classList.toggle("lr-solo",!rdr.dual||L<0||R<0);el.classList.remove("waiting");rdrApply();rdrAhead(s,h)}
-  catch(e){if(gen===rdr.gen){el.querySelector(".lr-wait").textContent="This page didn't load";el.classList.add("waiting")}}}
+    b.style.transform=`translateX(${rdrShift(L,R)})`;b.classList.toggle("lr-solo",!rdr.dual||L<0||R<0);el.classList.remove("waiting","has-ph");rdrApply();rdrAhead(s,h)}
+  catch(e){if(gen===rdr.gen){el.classList.remove("has-ph");el.querySelector(".lr-wait").textContent="This page didn't load";el.classList.add("waiting")}}}
 // the spreads either side, ready before you turn
 function rdrAhead(s,h){[s+1,s-1,s+2].forEach(k=>{if(k<0||k>=rdrCount())return;rdrSpread(k).filter(i=>i>=0&&i<rdr.n&&!rdr.cache.has(i+"@"+h)).forEach(i=>rdrPage(i,h).catch(()=>{}))})}
 function rdrApply(){const box=rdrEl().querySelector(".lr-pages");box.style.transform=`translate(${rdr.px}px,${rdr.py}px)`;box.style.height=(rdr.zoom*100)+"%"}
@@ -3182,7 +3683,7 @@ async function rdrFlip(d,ns,fast){
   if(rdr.dual){rdrPut(sl,cl);rdrPut(sr,cr)}else rdrPut(sl,cl);
   rdrAhead(ns,h);
   if(rdr.queued!=null){const q=rdr.queued;rdr.queued=null;rdrTurn(q,true)}}
-let rdrZoomT=0;function rdrZoom(d){const z=Math.max(1,Math.min(3,d>0?rdr.zoom*1.25:rdr.zoom/1.25));if(Math.abs(z-rdr.zoom)<.01)return;rdr.zoom=z<1.05?1:z;if(rdr.zoom===1)rdr.px=rdr.py=0;rdrClampPan();rdrApply();clearTimeout(rdrZoomT);rdrZoomT=setTimeout(rdrShow,180)/* sharper pages once you stop zooming */}
+let rdrZoomT=0;function rdrZoom(d){const z=Math.max(1,Math.min(3,d>0?rdr.zoom*1.25:rdr.zoom/1.25));rdr.zAt=performance.now();if(Math.abs(z-rdr.zoom)<.01)return;rdr.zoom=z<1.05?1:z;if(rdr.zoom===1)rdr.px=rdr.py=0;rdrClampPan();rdrApply();clearTimeout(rdrZoomT);rdrZoomT=setTimeout(rdrShow,180)/* sharper pages once you stop zooming */}
 function rdrPan(dx,dy){if(rdr.zoom<=1&&!dx)return;rdr.px-=dx;rdr.py-=dy;rdrClampPan();rdrApply()}
 function rdrHints(){const h=rdrEl().querySelector(".lr-hints"),pad=inputMode==="pad";h.innerHTML="";[[pad?["L"]:["←","→"],"Turn page"],[pad?["L2","R2"]:["+","−"],"Zoom"],[pad?["R"]:["W","A","S","D"],"Move"],[pad?["o"]:["Esc"],"Close"]].forEach(([keys,label])=>{const b=document.createElement("button");b.type="button";b.className="hint";b.innerHTML=`<span class="keys">${(pad?keys.map(glyph):keys.map(k=>`<span class="g">${k}</span>`)).join("")}</span><span>${label}</span>`;h.appendChild(b)})}
 function rdrKey(e){const k=e.key;if(k==="ArrowLeft"||k==="PageUp")rdrTurn(-1);else if(k==="ArrowRight"||k==="PageDown"||k===" ")rdrTurn(1);else if(k==="+"||k==="="||k==="ArrowUp")rdrZoom(1);else if(k==="-"||k==="_"||k==="ArrowDown")rdrZoom(-1);else if(/^[wasdWASD]$/.test(k)){const q=k.toLowerCase();rdrPan(q==="a"?-80:q==="d"?80:0,q==="w"?-80:q==="s"?80:0)}else if(k==="Escape"||k==="Backspace"||k==="Enter")libClose();else return false;return true}
@@ -3225,8 +3726,8 @@ function musFindKey(k){const IA=window.TrustyShelfIA;if(k==="back"){if(IA&&IA.ba
   if(k==="ok"){const a=document.activeElement;if(a&&musFind.el.contains(a)){if(a.tagName==="INPUT"){if(inputMode==="pad"&&IA&&IA.osk){IA.osk();play_("panel");renderMusHints();return}a.blur();return}a.click();if(IA&&IA.typing)setTimeout(renderMusHints,0)}return}musFindStep(k)}
 let Shelf_setMusLight=null;
 function museumData(){
-  return allShelves.filter(sh=>(sh.kind==="console"||sh.kind==="steam")&&sh.items.some(isGame)).map(sh=>({id:sh.id,name:sh.name,style:STYLE[sh.id]||STYLE.media,
-    games:sh.items.filter(isGame).map(g=>{const h=HIST[g.id],i=g.info||{};return {id:g.id,title:g.title,front:()=>{const u=g.art&&g.art.front;if(!u)return Covers.frontAsync(stOf(g),g);return /^bsfile:/.test(u)?u+(u.includes("?")?"&":"?")+"t=768":u} /* generated covers: a Promise, encoded off the main thread */,spine:g.art&&g.art.spine||null,year:yearOf(g)||null,
+  return allShelves.filter(sh=>(sh.kind==="console"||sh.kind==="steam")&&ownItems(sh).some(isGame)).map(sh=>({id:sh.id,name:sh.name,style:STYLE[sh.id]||STYLE.media,
+    games:ownItems(sh).filter(isGame).map(g=>{ /* (beta.14: a game added to another shelf stays in its own console's room only) */const h=HIST[g.id],i=g.info||{};return {id:g.id,title:g.title,front:()=>{const u=g.art&&g.art.front;if(!u)return Covers.frontAsync(stOf(g),g);return /^bsfile:/.test(u)?u+(u.includes("?")?"&":"?")+"t=768":u} /* generated covers: a Promise, encoded off the main thread */,spine:g.art&&g.art.spine||null,year:yearOf(g)||null,
       dev:i.dev||null,pub:i.pub||null,genre:genreOf(g),rating:i.rating?+i.rating:null,metacritic:i.metacritic||null,group:groupOf(g),
       hours:h&&h.count?fmtPlay(h.ms)+" played":null,plays:h&&h.count||0,added:g.added||0,manual:!!(g.art&&g.art.manual&&g.art.manual.length),manualPage:g.art&&g.art.manual&&g.art.manual[0]||null,manualPages:g.art&&g.art.manual||[],back:g.art&&g.art.back?(/^bsfile:/.test(g.art.back)?g.art.back+(g.art.back.includes("?")?"&":"?")+"t=1024":g.art.back):null,disc:g.art&&g.art.disc||null,boxFull:!!(g.art&&g.art.front&&g.art.back&&g.art.spine),players:i.players||null,esrb:i.esrb||null,media:(MEDIA[sh.id]||{}).kind||"disc",mediaSize:(MEDIA[sh.id]||{}).size||0,last:h&&h.last?fmtDay(h.last/1000):null,fav:isFav(g),_g:g,_sh:sh}}),
     console:{model:themes[sh.id]&&themes[sh.id].model||BUILTIN_MODEL[sh.id]||null,opts:modelOpts(sh.id),controller:themes[sh.id]&&themes[sh.id].controller||null}}));
@@ -3308,8 +3809,8 @@ function museumSelect(c){
 // the buttons for each stage of a case in your hands
 function musHandHints(pad){const st=musHand();
   if(st.reading)return [[pad?["L"]:["←","→"],`${st.pageLabel} · ${st.pages} pages`],[pad?["L2","R2"]:["↑","↓"],"Zoom"],[pad?["R"]:["W","S"],"Move page"],[pad?["sq"]:["X"],"Put manual back"],[pad?["o"]:["Esc"],"Done reading"]];
-  if(st.discOut)return [[pad?["x"]:["Enter"],"Hold to play"],[pad?["R"]:["←","→"],"Turn"],[pad?["L2","R2"]:["↑","↓"],"Zoom"],[pad?["o"]:["Esc"],"Put disc back"]];
-  if(st.open)return [[pad?["x"]:["Enter"],"Take disc out"],...(st.hasManual?[[pad?["sq"]:["X"],"Read manual"]]:[]),[pad?["R"]:["←","→"],"Turn"],[pad?["L2","R2"]:["↑","↓"],"Zoom"],[pad?["L"]:["W","A","S","D"],"Move"],[pad?["o"]:["Esc"],"Close case"]];
+  if(st.discOut)return [[pad?["x"]:["Enter"],"Hold to play"],[pad?["R"]:["←","→"],"Turn"],[pad?["L2","R2"]:["↑","↓"],"Zoom"],[pad?["o"]:["Esc"],`Put ${lcWord(heldWord(st.game))} back`]];
+  if(st.open)return [[pad?["x"]:["Enter"],`Take ${lcWord(heldWord(st.game))} out`],...(st.hasManual?[[pad?["sq"]:["X"],"Read manual"]]:[]),[pad?["R"]:["←","→"],"Turn"],[pad?["L2","R2"]:["↑","↓"],"Zoom"],[pad?["L"]:["W","A","S","D"],"Move"],[pad?["o"]:["Esc"],"Close case"]];
   return [[pad?["R"]:["←","→"],"Turn"],[pad?["L2","R2"]:["↑","↓"],"Zoom"],[pad?["L"]:["W","A","S","D"],"Move"],[pad?["x"]:["Enter"],st.wrapped?"Hold to unwrap":"Open case"],...(tvS.heldAd?[[pad?["tri"]:["T"],"Watch TV ad"]]:[]),[pad?["o"]:["Esc"],"Put back"]];}
 function renderMusHints(){
   const h=$("musHints");const pad=inputMode==="pad";const held=Museum.isHolding(),c=Museum.current();
@@ -3322,7 +3823,7 @@ function renderMusHints(){
   items.forEach(([keys,label])=>{const b=document.createElement("button");b.type="button";b.className="hint";b.innerHTML=`<span class="keys">${(pad?keys.map(glyph):keys.map(k=>`<span class="g">${k}</span>`)).join("")}</span><span>${label}</span>`;if(label==="TV guide")b.addEventListener("click",()=>{setInput("pointer");museumY()}); /* the mouse's way in */h.appendChild(b)});
 }
 function museumActivate(){bsSelectSoon(); /* the bottom screen shows what's in your hands (picked up, opened…) */
-  // (beta.11) A on a console with no 3D model: open Add a 3D model
+  // (beta.11) a console with no 3D model of its own: A offers to add one (with one, A takes it in your hands as before)
   {const c0=Museum.current();if(c0&&c0.console&&c0.row&&c0.row.id&&!Museum.isHolding()&&!(Museum.consoleFit&&Museum.consoleFit())&&musAddOpen(c0.row.id,c0.row.name))return}
   const r=Museum.activate();if(!r){museumSelect.first=true;museumSelect(Museum.current());return}
   if(r.held!=null){play_(r.held?"open":"back");rumble(.2,.4,100);renderMusHints();return}
@@ -3342,6 +3843,9 @@ function museumActivate(){bsSelectSoon(); /* the bottom screen shows what's in y
 // Hands-on in the museum: A picks a case up and A again opens it, then takes the disc out / puts it back; X reads the
 // manual (or a Blu-ray's insert); Y is the TV guide / a held game's TV ad, else the Room menu; hold A with the disc out plays
 const musHand=()=>window.Museum&&Museum.handState?Museum.handState():{};
+/* (beta.12) what the case in your hands holds, in a word (Disc, Cartridge, UMD, Floppy), from its console */
+const lcWord=w=>w==="UMD"?w:String(w).toLowerCase(); /* (in a sentence: "the cartridge", but "the UMD") */
+function heldWord(g){const id=g&&g._sh&&g._sh.id;return (id?mediaWord(id):g&&g.media==="cart"?"Cartridge":"Disc").replace(" disk","")}
 const musReading=()=>!!musHand().reading;
 function museumX(){const s=musHand();if(s.delivery)return;if(s.tv){tvS.tok++;clearInterval(tvS.slideT);tvS.slideT=0;if(tvS.guide)tvGuideClose();Museum.tvPower(false);Museum.back();play_("back");renderMusHints();return} // at the TV: switch it off and step back
   if(s.libHeld&&s.libMovie){const c=Museum.current();if(c&&c.lib&&c.lib.kind==="movie"){play_("flip");libOpen(c.lib,true)}return} // a Blu-ray in your hands: X reads its insert
@@ -3404,10 +3908,10 @@ function tvBand(d){const i=TV_BANDS.indexOf(tvCh());musSetOpt("tvCh",TV_BANDS[(i
 
 const tvCover=g=>{const u=g.art&&g.art.front;return typeof u==="string"&&u?(/^bsfile:/.test(u)?u+(u.includes("?")?"&":"?")+"t=512":u):null};
 // every game with a trailer, shelf by shelf (the guide lists them all; the channel shuffles them, this shelf's first)
-function tvTrailerAll(){const L=[];allShelves.forEach(sh=>{if(sh.kind!=="console")return;(sh.items||[]).forEach(g=>{if(isGame(g)&&g.info&&g.info.video){const key="tr:"+sh.id+"|"+String(g.file||g.id||"").toLowerCase(),y=yearOf(g);
+function tvTrailerAll(){const L=[];allShelves.forEach(sh=>{if(sh.kind!=="console")return;ownItems(sh).forEach(g=>{if(isGame(g)&&g.info&&g.info.video){const key="tr:"+sh.id+"|"+String(g.file||g.id||"").toLowerCase(),y=yearOf(g);
   L.push({key,sh,g,card:{kind:"trailer",title:g.title,sub:[sh.name,y].filter(Boolean).join(" · "),line:"Trailer · "+okWord()+" to watch",img:tvCover(g)},meta:{key,game:g.title,title:g.title+" trailer",sysId:sh.id,rom:String(g.file||"").toLowerCase(),video:g.info.video,trailer:true,year:y}})}})});return L}
 function tvTrailerCards(){const sys=((Museum.current()||{}).row||{}).id,L=tvTrailerAll();return [...tvMix(L.filter(x=>x.sh.id===sys)),...tvMix(L.filter(x=>x.sh.id!==sys))].slice(0,60)}
-function tvRecentCards(n){const L=[],seen=new Set();allShelves.forEach(sh=>{if(sh.kind!=="console"&&sh.kind!=="steam")return;(sh.items||[]).forEach(g=>{const h=isGame(g)&&HIST[g.id];if(h&&h.count&&h.last&&!seen.has(g.id)){seen.add(g.id);L.push({sh,g,h})}})});
+function tvRecentCards(n){const L=[],seen=new Set();allShelves.forEach(sh=>{if(sh.kind!=="console"&&sh.kind!=="steam")return;ownItems(sh).forEach(g=>{const h=isGame(g)&&HIST[g.id];if(h&&h.count&&h.last&&!seen.has(g.id)){seen.add(g.id);L.push({sh,g,h})}})});
   L.sort((a,b)=>b.h.last-a.h.last);return L.slice(0,n||20).map(({sh,g,h})=>{const key="rp:"+g.id,line=["Played "+fmtDay(h.last/1000),h.ms?fmtPlay(h.ms):"",h.count>1?h.count+" sessions":""].filter(Boolean).join(" · ");return {key,sh,g,card:{kind:"recent",title:g.title,sub:sh.name,line,img:tvCover(g)},meta:{key,game:g.title,title:g.title,sysId:sh.id,rom:String(g.file||"").toLowerCase(),recent:true,line}}})}
 // a game in your hands: does it have an ad? (asked once per game, shown as Y)
 function tvRefreshHeld(){const g=musHand().game,key=g&&g._g&&g._sh?g._sh.id+"|"+g._g.file:null;if(key===tvS.heldFor)return;tvS.heldFor=key;tvS.heldAd=null;if(!key||!musStyle().tv||!api.tvAdFor)return;api.tvAdFor(g._sh.id,g._g.file).then(a=>{if(tvS.heldFor===key){tvS.heldAd=a||null;renderMusHints()}}).catch(()=>{})}
@@ -3534,6 +4038,7 @@ function museumPad(gp,t,B,ax){
     const ry=gp.axes[3]||0;if(Math.abs(ry)>.18){const dt=Math.min(50,t-(musHeld.st||t));musFindScroll(Math.sign(ry)*Math.pow((Math.abs(ry)-.18)/.82,1.6)*1.6*dt)}musHeld.st=t; // right stick: scroll, faster the further you push
     edge(gp,4,()=>musFindSection(-1));edge(gp,5,()=>musFindSection(1));
     edge(gp,0,()=>musFindKey("ok"));edge(gp,1,()=>musFindKey("back"));edge(gp,2,()=>musFindKey("back"));return}
+  // (beta.11) Add a 3D model: up / down, A, B (first press moves at once, then repeats while held)
   if(musAdd.open){const v=(B(13)||ax[1]>.6)?1:(B(12)||ax[1]<-.6)?-1:0,k=v?(v>0?"down":"up"):null;if(k&&k!==musHeld.ak)musAddKey(k);musHeld.ak=k;edge(gp,0,()=>musAddKey("ok"));edge(gp,1,()=>musAddKey("back"));return}
   // the Room menu takes the pad while it's open (Start opens/closes it)
   if(musRoom.open){const h=(B(15)||ax[0]>.55)?1:(B(14)||ax[0]<-.55)?-1:0,v=(B(13)||ax[1]>.6)?1:(B(12)||ax[1]<-.6)?-1:0,k=h?(h>0?"right":"left"):v?(v>0?"down":"up"):null;
@@ -3559,21 +4064,31 @@ function museumPad(gp,t,B,ax){
 /* ---------- attract mode: after a few idle minutes the shelf drifts on its own with the HUD faded; any input wakes it ---------- */
 let attract=false,attractT=0,attractDir=1;
 function attractOn(){return !(cfgInfo&&cfgInfo.config.ui.attract===false)}
+let attractHeld=null;
 function attractCheck(){
-  if(attract||dimOn||qm.open||!attractOn()||mode!=="browse"||slots.length<2||document.hidden||(window.BS_TOUR&&BS_TOUR.on()))return; /* (beta.11: never under the shelf tour) */
-  const mins=(cfgInfo&&+cfgInfo.config.ui.attractMinutes)||3;
-  if(performance.now()-lastInputAt>mins*60000){attract=true;app.classList.add("attract");attractT=setTimeout(attractStep,2200)}
+  if(attract||!attractOn())return;
+  const mins=(cfgInfo&&+cfgInfo.config.ui.attractMinutes)||3;if(performance.now()-lastInputAt<=mins*60000)return;
+  // (beta.12) idle long enough but held back: the log says why, once per idle spell (beta.11: never under the shelf tour)
+  const why=dimOn?"the screen is dimmed":qm.open?"the quick menu is open":mode!=="browse"?"not on the shelf ("+mode+")":slots.length<2?"fewer than two boxes":document.hidden?"the window is hidden":window.BS_TOUR&&BS_TOUR.on()?"the tour is on":"";
+  if(why){if(attractHeld!==lastInputAt){attractHeld=lastInputAt;try{api.log&&api.log(`attract mode: waiting, ${why}`)}catch{}}return}
+  {attract=true;app.classList.add("attract");attractT=setTimeout(attractStep,2200);try{api.log&&api.log(`attract mode: started after ${mins} min idle (pace ${attractPace()}, ${attractWander()?"wanders":"stays on this shelf"}${document.hasFocus()?"":", window not focused"})`)}catch{}}
 }
+// (beta.12) Settings → Shelf: how long each box stays (ui.attractPace) and whether it wanders to other shelves (ui.attractWander)
+const ATTRACT_MS={slow:7000,normal:4200,fast:2500};
+function attractPace(){const p=cfgInfo&&cfgInfo.config.ui.attractPace;return ATTRACT_MS[p]?p:"normal"}
+function attractWander(){return !(cfgInfo&&cfgInfo.config.ui.attractWander===false)}
 function attractStep(){
   if(!attract||dimOn)return; // the screen dimmer has taken over: rest (waking ends attract mode too)
-  if(mode!=="browse"||document.hidden||!document.hasFocus()){attractT=setTimeout(attractStep,4000);return} // nobody can see it: don't spend a frame
-  const n=slots.length;
+  // nobody can see it (minimised, covered, another screen): don't spend a frame. (beta.12) An unfocused window still counts as
+  // seen: after a game Windows often doesn't hand focus back, and attract mode faded the HUD but never moved
+  if(mode!=="browse"||document.hidden){attractT=setTimeout(attractStep,4000);return}
+  const n=slots.length,ms=ATTRACT_MS[attractPace()];
   if(sel+attractDir>=n||sel+attractDir<0){
     attractDir=-attractDir;
-    // at the end of a shelf, sometimes wander to the next shelf
-    if(shelves.length>1&&Math.random()<.6){attractDir=1;sysStep(1); /* the new shelf starts at its first game: walk forwards, not back into the Shuffle / emulator tiles */attractT=setTimeout(attractStep,5200);return}
+    // at the end of a shelf, sometimes wander to the next shelf (unless it's set to stay on this one)
+    if(attractWander()&&shelves.length>1&&Math.random()<.6){attractDir=1;sysStep(1); /* the new shelf starts at its first game: walk forwards, not back into the Shuffle / emulator tiles */attractT=setTimeout(attractStep,ms+1000);return}
   }
-  go(sel+attractDir);attractT=setTimeout(attractStep,4200);
+  go(sel+attractDir);attractT=setTimeout(attractStep,ms);
 }
 function wake(){lastInputAt=performance.now();hintsWake();if(!attract)return;attract=false;clearTimeout(attractT);app.classList.remove("attract")}
 setInterval(attractCheck,5000);
@@ -3619,11 +4134,11 @@ const HINTS=[
   {act:()=>play(),pad:["x"],kbd:["Enter"],label:"Play"},
   {act:()=>openInspect(),pad:["R3"],kbd:["V"],label:"Inspect",when:canInspect},
   {act:()=>shuffle(),pad:["L3"],kbd:["R"],label:"Shuffle",when:notDet},
-  {act:()=>window.BS_FIND&&BS_FIND.open(),pad:["L3"],kbd:["/"],label:"Find",lo:ANDROID,when:notDet}, /* (upstream beta.12) Find a game (find.js); lo: Android's narrower bar leaves it out (the Search button is beside Menu there) */
+  {act:()=>window.BS_FIND&&BS_FIND.open(),pad:["L3"],kbd:["/"],label:"Find",lo:ANDROID,when:notDet}, /* (beta.12) Find a game (find.js); lo: Android's narrower bar leaves it out (the Search button is beside Menu there) */
   {act:()=>openMuseum(),pad:["⧉"],kbd:["M"],label:"Museum hold",when:notDet},
   {act:()=>openSort(),pad:["☰"],kbd:["G"],label:"Sort hold",when:notDet},
   {act:()=>Setup.open(),pad:["☰"],kbd:["S"],label:"Settings",when:notDet},
-  {act:()=>dTab(1),pad:["L1","R1"],kbd:["Q","E"],label:DV2?"Sections":"Tabs",when:inDet}, // (beta.7) (upstream beta.12: one page in sections on Windows / Linux)
+  {act:()=>dTab(1),pad:["L1","R1"],kbd:["Q","E"],label:DV2?"Sections":"Tabs",when:inDet}, // (beta.7) (beta.12: Windows' Details is one page in sections)
   {act:()=>closeDetails(),pad:["o"],kbd:["Esc"],label:"Back",when:inDet}
 ];
 // The controller version of the bar: tap / hold pairs share one entry
@@ -3636,8 +4151,9 @@ const PAD_HINTS=[
   {act:()=>play(),pad:["x"],label:"Play"},
   {act:()=>openInspect(),pad:["R3"],label:"Inspect",when:canInspect},
   {act:()=>shuffle(),pad:["L3"],label:"Shuffle",when:notDet},
-  {act:()=>window.BS_FIND&&BS_FIND.open(),pad:["L3"],label:"",hold:"Find",lo:ANDROID,when:notDet}, /* (upstream beta.12) the left stick's click held: Find a game (lo: on the Thor's narrower bar it gives way, as Shuffle does; the Search button is beside Menu there) */
-  {act:()=>Setup.open(),pad:["⧉"],label:"Settings",when:notDet},
+  {act:()=>window.BS_FIND&&BS_FIND.open(),pad:["L3"],label:"",hold:"Find",lo:ANDROID,when:notDet}, /* (beta.12) the left stick's click held: Find a game (lo: on the Thor's narrower bar it gives way, as Shuffle does; the Search button is beside Menu there) */
+  {act:()=>Setup.open(),pad:["⧉"],label:"Settings",when:()=>ANDROID&&notDet()},
+{act:()=>openDetails(),pad:["⧉"],label:"Details",when:()=>!ANDROID&&notDet()}, /* (beta.12, Windows / Linux: Minus opens Details; Settings is in the quick menu) */
   {act:()=>openMuseum(),pad:["⧉"],label:"",hold:"Museum",when:notDet},
   {act:()=>qmOpen(),pad:["☰"],label:"Menu",when:notDet},
   {act:()=>panelScroll($("details"),1),pad:["R"],label:"Scroll",when:()=>mode==="details"},
@@ -3650,12 +4166,12 @@ const PAD_HINTS=[
 // Button prompts: Xbox (A/B/X/Y, LB/RB…) or PlayStation shapes. "auto" follows the connected controller.
 let buttonsPref="auto",padStyle="xbox";
 const XB_COL={A:"#5fbf4a",B:"#e5484d",X:"#3b82f6",Y:"#e8b81a"};
-const xbFace=l=>`<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="${XB_COL[l]}"/><text x="8" y="11.6" text-anchor="middle" font-size="10" font-weight="700" font-family="Lexend,Segoe UI,sans-serif" fill="#0b0b0f">${l}</text></svg>`;
+const xbFace=l=>`<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="${XB_COL[l]}"/><text x="8" y="11.6" text-anchor="middle" font-size="10" font-weight="700" font-family="Mona Sans,Segoe UI,sans-serif" fill="#0b0b0f">${l}</text></svg>`;
 const XB_MAP={x:"A",o:"B",sq:"X",tri:"Y",L1:"LB",R1:"RB",L2:"LT",R2:"RT",R3:"RS",L3:"LS","☰":"Menu","⧉":"View",L:"LS",R:"RS"};
 const PS_WORD={"☰":"Options","⧉":"Share"};
 // Nintendo layout (Switch Pro / Joy-Con): the same four positions, other letters — B bottom, A right, Y left, X top
 const NT_MAP={x:"B",o:"A",sq:"Y",tri:"X",L1:"L",R1:"R",L2:"ZL",R2:"ZR",R3:"RS",L3:"LS","☰":"+","⧉":"−",L:"LS",R:"RS"};
-const ntFace=l=>`<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#e9ebf1"/><text x="8" y="11.6" text-anchor="middle" font-size="9.5" font-weight="700" font-family="Lexend,Segoe UI,sans-serif" fill="#15161c">${l}</text></svg>`;
+const ntFace=l=>`<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="#e9ebf1"/><text x="8" y="11.6" text-anchor="middle" font-size="9.5" font-weight="700" font-family="Mona Sans,Segoe UI,sans-serif" fill="#15161c">${l}</text></svg>`;
 // Y in Details: tap = trailer if there is one, else achievements, else flip; hold = achievements when both are there
 function detailsYLab(){const tr=!$("dTrailer").hidden,a=achReady();return [tr?"Trailer":a?"Achievements":"Flip",tr&&a?"Achievements":""]}
 function detailsY(hold){const tr=!$("dTrailer").hidden;if(hold){achAct();return}if(tr)openTrailer();else if(!achAct())flip()}
@@ -3666,9 +4182,9 @@ function icoDpad(lit){ // lit: string of u d l r
   const arm=(d,x,y,w,h)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.3" fill="${lit.includes(d)?ICO_INK:ICO_DIM}"/>`;
   const tri=(d,pts)=>lit.includes(d)?`<polygon points="${pts}" fill="#0b0d14"/>`:"";
   return `<svg viewBox="0 0 18 18" width="18" height="18">${arm("u",6.3,.6,5.4,6.4)}${arm("d",6.3,11,5.4,6.4)}${arm("l",.6,6.3,6.4,5.4)}${arm("r",11,6.3,6.4,5.4)}<rect x="6.3" y="6.3" width="5.4" height="5.4" fill="${ICO_DIM}"/>${tri("u","9,2.2 7.4,4.8 10.6,4.8")}${tri("d","9,15.8 7.4,13.2 10.6,13.2")}${tri("l","2.2,9 4.8,7.4 4.8,10.6")}${tri("r","15.8,9 13.2,7.4 13.2,10.6")}</svg>`}
-const icoBumper=t=>`<svg viewBox="0 0 28 16" width="28" height="16"><path d="M3 13.5 L3 7 Q3 3 8 2.6 L20 2.6 Q25 3 25 7 L25 13.5 Z" fill="none" stroke="${ICO_INK}" stroke-width="1.4" stroke-linejoin="round"/><text x="14" y="11.6" text-anchor="middle" font-size="7.4" font-weight="700" font-family="Lexend,Segoe UI,sans-serif" fill="${ICO_INK}">${t}</text></svg>`;
-const icoTrigger=t=>`<svg viewBox="0 0 22 18" width="22" height="18"><path d="M3.5 16.5 L3.5 6 Q3.5 1.4 11 1.4 Q18.5 1.4 18.5 6 L18.5 16.5 Z" fill="none" stroke="${ICO_INK}" stroke-width="1.4" stroke-linejoin="round"/><text x="11" y="12.6" text-anchor="middle" font-size="7" font-weight="700" font-family="Lexend,Segoe UI,sans-serif" fill="${ICO_INK}">${t}</text></svg>`;
-const icoStick=t=>`<svg viewBox="0 0 18 18" width="18" height="18"><circle cx="9" cy="9" r="7.6" fill="none" stroke="${ICO_INK}" stroke-width="1.3"/><circle cx="9" cy="9" r="4.9" fill="${ICO_DIM}"/><text x="9" y="11.7" text-anchor="middle" font-size="7.2" font-weight="700" font-family="Lexend,Segoe UI,sans-serif" fill="${ICO_INK}">${t}</text></svg>`;
+const icoBumper=t=>`<svg viewBox="0 0 28 16" width="28" height="16"><path d="M3 13.5 L3 7 Q3 3 8 2.6 L20 2.6 Q25 3 25 7 L25 13.5 Z" fill="none" stroke="${ICO_INK}" stroke-width="1.4" stroke-linejoin="round"/><text x="14" y="11.6" text-anchor="middle" font-size="7.4" font-weight="700" font-family="Mona Sans,Segoe UI,sans-serif" fill="${ICO_INK}">${t}</text></svg>`;
+const icoTrigger=t=>`<svg viewBox="0 0 22 18" width="22" height="18"><path d="M3.5 16.5 L3.5 6 Q3.5 1.4 11 1.4 Q18.5 1.4 18.5 6 L18.5 16.5 Z" fill="none" stroke="${ICO_INK}" stroke-width="1.4" stroke-linejoin="round"/><text x="11" y="12.6" text-anchor="middle" font-size="7" font-weight="700" font-family="Mona Sans,Segoe UI,sans-serif" fill="${ICO_INK}">${t}</text></svg>`;
+const icoStick=t=>`<svg viewBox="0 0 18 18" width="18" height="18"><circle cx="9" cy="9" r="7.6" fill="none" stroke="${ICO_INK}" stroke-width="1.3"/><circle cx="9" cy="9" r="4.9" fill="${ICO_DIM}"/><text x="9" y="11.7" text-anchor="middle" font-size="7.2" font-weight="700" font-family="Mona Sans,Segoe UI,sans-serif" fill="${ICO_INK}">${t}</text></svg>`;
 const icoMenu=`<svg viewBox="0 0 18 18" width="18" height="18"><circle cx="9" cy="9" r="8" fill="#2a2e3a" stroke="${ICO_DIM}" stroke-width=".8"/><path d="M5.4 6.4h7.2M5.4 9h7.2M5.4 11.6h7.2" stroke="${ICO_INK}" stroke-width="1.3" stroke-linecap="round"/></svg>`;
 const icoView=`<svg viewBox="0 0 18 18" width="18" height="18"><circle cx="9" cy="9" r="8" fill="#2a2e3a" stroke="${ICO_DIM}" stroke-width=".8"/><rect x="5" y="5.4" width="5.6" height="4.6" rx=".8" fill="none" stroke="${ICO_INK}" stroke-width="1.1"/><rect x="7.4" y="7.8" width="5.6" height="4.6" rx=".8" fill="#2a2e3a" stroke="${ICO_INK}" stroke-width="1.1"/></svg>`;
 const DPAD_KEYS={"↕":"ud","↔":"lr","↑":"u","↓":"d","←":"l","→":"r","dpad":"udlr"};
@@ -3693,7 +4209,7 @@ function glyph(k){
 const okWord=()=>showPad()?btnWord("ok"):"Enter"; // "Press A…" for a controller, "Press Enter…" on the keyboard
 function btnWord(which){const st=glyphStyle(),right=(which==="back")!==PADMAP.swap; /* the button on the right, else the bottom one */return st==="nintendo"?(right?"A":"B"):st==="ps"?(right?"Circle":"Cross"):(right?"B":"A")}
 // A pad button's printed name for running text, per pad style ("LB" / "L1" / "L"); keys: L1 R1 L3 menu guide
-function padWord(k){const st=glyphStyle(),xb=st==="xbox",nt=st==="nintendo";return ({L1:xb?"LB":nt?"L":"L1",R1:xb?"RB":nt?"R":"R1",L3:xb||nt?"LS":"L3",menu:xb?"Menu":nt?"+":"Options",guide:xb?"the Xbox button":nt?"Home":"the PS button"})[k]||k}
+function padWord(k){const st=glyphStyle(),xb=st==="xbox",nt=st==="nintendo";return ({L1:xb?"LB":nt?"L":"L1",R1:xb?"RB":nt?"R":"R1",L3:xb||nt?"LS":"L3",menu:xb?"Menu":nt?"+":"Options",view:xb?"View":nt?"−":"Create",guide:xb?"the Xbox button":nt?"Home":"the PS button"})[k]||k}
 // "R rolls again" / "LS rolls again": the Surprise tile's re-roll, worded for whatever you're holding
 const rerollWord=()=>(showPad()?padWord("L3"):"R")+" rolls again";
 function setButtons(pref){buttonsPref=pref||"auto";applyConfirm(confirmPref);renderHints();if(mode==="inspect")renderIspHints();updateSkipText()}
@@ -3701,9 +4217,9 @@ function updateSkipText(){const el=document.querySelector(".b-skip");if(el)el.te
 // controller prompts whenever a controller is connected, unless you're actually typing on the keyboard
 let kbdEver=false;
 const showPad=()=>inputMode==="pad"||(!!padSeen&&(inputMode!=="kbd"||!kbdEver));
-function renderHints(){pvGuard();
-  try{paintMenuGlyph();if(qm.open)qsHints();if(mode==="achv")achHints();if(mode==="customize")custSwitchText();if(mode==="shot")svPaint()}catch{} // the quick menu's own hint bar follows a switch between pad and keyboard too
-  const usePad=showPad();const g=curGame();if(DV2&&mode==="details")dvCapGlyph(usePad); /* (upstream beta.12) */
+function renderHints(){pvGuard();bsCtxSoon();
+  try{paintMenuGlyph();if(NOTE.el)noteKeys();if(qm.open)qsHints();if(mode==="achv")achHints();if(mode==="customize")custSwitchText();if(mode==="shot")svPaint()}catch{} // the quick menu's own hint bar follows a switch between pad and keyboard too
+  const usePad=showPad();const g=curGame();if(DV2&&mode==="details")dvCapGlyph(usePad);
   const es=!g&&!!emptyShelf();const sig=usePad+"|"+glyphStyle()+"|"+(g&&g.kind)+"|"+!!(g&&g.pick)+"|"+es+"|"+(mode==="details")+"|"+(mode==="details"?detailsYLab().join():"")+"|"+canInspect(rawItem());if(sig===renderHints.sig&&$("hints").childElementCount)return;renderHints.sig=sig; // only rebuilt when something it shows changed
   const h=$("hints");h.innerHTML="";
   (usePad?PAD_HINTS:HINTS).forEach(hn=>{if(hn.when&&!hn.when(rawItem()))return;const b=document.createElement("button");b.type="button";b.className="hint"+(/Letter|Shuffle/.test(hn.label)||hn.lo?" hint-lo":"");
@@ -3759,16 +4275,37 @@ window.BS_padInfo=padInfo;
 const padSee={list:[],ver:0};let padSeeVer=-1,padSeeT=0;
 function padSeeAsk(){if(!api.padsPresent)return;clearTimeout(padSeeT);padSeeT=setTimeout(()=>api.padsPresent().then(l=>{l=Array.isArray(l)?l:[];if(JSON.stringify(l)!==JSON.stringify(padSee.list)){padSee.list=l;padSee.ver++}}).catch(()=>{}),1200)}
 addEventListener("gamepadconnected",padSeeAsk);addEventListener("gamepaddisconnected",padSeeAsk);if(!ANDROID)padSeeAsk();
-// ((T)rustyShelf, Boxshelf beta issue 1) a PlayStation pad that Windows has but Chromium never lists (some DualSense pads over
-// Bluetooth: the shelf got nothing, emulators worked): every few seconds while the shelf has the focus and no pad of its own,
-// a PlayStation pad among the real ones plugged in is read by the controller helper instead (main pad:feed), its buttons
-// pressed on the page as keys. Chromium seeing a pad turns that off at once (no double presses).
-let padFeedOn=false;
-function padFeedSet(on){if(on===padFeedOn)return;padFeedOn=on;api.padFeed(on).catch(()=>{})}
-function padFeedCheck(){if(ANDROID||!api.padFeed||!api.padsPresent)return;if(anyPad()){padFeedSet(false);return}if(!document.hasFocus())return;
-  api.padsPresent().then(l=>{const ps=Array.isArray(l)&&l.some(x=>x&&x.style==="ps");if(!anyPad())padFeedSet(ps)}).catch(()=>{})}
-if(!ANDROID){setInterval(padFeedCheck,6000);addEventListener("gamepadconnected",()=>padFeedSet(false))}
-window.BS_padFeed=()=>padFeedOn; // (the demo test)
+/* (beta.14, issue #1) Some DualSense pads over Bluetooth never reach Chromium, though Windows has them and emulators read them.
+   When the shelf sees no controller at all but a PlayStation pad is connected, the controller helper reads it directly
+   (main.js pads:fallback) and its buttons drive a stand-in pad here, so every screen works as with a real one. Checked a
+   few seconds after start, when a pad comes or goes, and when the window comes back to the front.
+   Chromium only lists a pad once it has been pressed, so a pad that works fine looks the same until then: the helper
+   first only listens. At its first press, if Chromium saw that press too, the pad works and listening stops; only when
+   Chromium still has nothing does the stand-in pad appear and take the press (no press is ever counted twice). */
+const psFb={on:false,pad:null,rel:{},at:0,q:[],wait:0};
+if(!ANDROID&&api.padFallback&&navigator.getGamepads){
+  const gpReal=navigator.getGamepads.bind(navigator),realPads=()=>{let L=[];try{L=[...(gpReal()||[])]}catch{}return L.filter(p=>p&&p.connected)};
+  try{Object.defineProperty(navigator,"getGamepads",{configurable:true,value:()=>{let L=[];try{L=[...(gpReal()||[])]}catch{}if(psFb.pad){if(L[psFb.pad.index]&&L[psFb.pad.index]!==psFb.pad)psFb.pad.index=Math.max(L.length,psFb.pad.index+1);L[psFb.pad.index]=psFb.pad}return L}})}catch{}
+  const fbOff=()=>{const p=psFb.pad;psFb.on=false;psFb.pad=null;clearTimeout(psFb.wait);psFb.wait=0;psFb.q=[];api.padFallback(false).catch(()=>{});if(p)dispatchEvent(Object.assign(new Event("gamepaddisconnected"),{gamepad:p}))};
+  const fbOn=()=>{psFb.on=true;api.padFallback(true).catch(()=>{})}; /* (listening only: the stand-in pad comes at a press Chromium didn't see) */
+  const fbPad=()=>{let L=[];try{L=[...(gpReal()||[])]}catch{}let i=L.findIndex(p=>!p);if(i<0)i=L.length;
+    psFb.pad={id:"PlayStation controller, read directly (Vendor: 054c Product: 0ce6)",index:i,connected:true,mapping:"standard",timestamp:performance.now(),axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false,touched:false,value:0})),bsDirect:true};
+    dispatchEvent(Object.assign(new Event("gamepadconnected"),{gamepad:psFb.pad}))};
+  const fbCheck=()=>{if(window.BS_BUSY&&BS_BUSY()){setTimeout(fbCheck,800);return}if(realPads().length){if(psFb.on)fbOff();return}const ps=padSee.list.some(p=>p&&p.style==="ps");if(ps&&!psFb.on)fbOn();else if(!ps&&psFb.on)fbOff()};
+  const fbSoon=ms=>{clearTimeout(psFb.t);psFb.t=setTimeout(fbCheck,ms)};
+  setTimeout(()=>{padSeeAsk();fbSoon(2500)},6000);
+  addEventListener("gamepadconnected",e=>{if(!(e.gamepad&&e.gamepad.bsDirect))fbSoon(600)});addEventListener("gamepaddisconnected",e=>{if(!(e.gamepad&&e.gamepad.bsDirect))fbSoon(2600)});
+  addEventListener("focus",()=>{if(realPads().length||Date.now()-psFb.at<30000)return;psFb.at=Date.now();padSeeAsk();fbSoon(2600)});
+  const BI={a:0,b:1,start:9,up:12,down:13,left:14,right:15};
+  const fbApply=r=>{const p=psFb.pad,i=r&&BI[r.b];if(!p||i==null)return;const set=d=>{p.buttons[i]={pressed:d,touched:d,value:d?1:0};p.timestamp=performance.now()};
+    set(!!r.d);clearTimeout(psFb.rel[i]);if(r.d&&i>=12)psFb.rel[i]=setTimeout(()=>set(false),260); /* (the helper's stick reports up / down pressed and never let go: a direction lets go by itself) */
+    if(r.d&&slowPoll){clearTimeout(bgPoll);slowPoll=false;requestAnimationFrame(poll)}};
+  api.onPadFallbackButton&&api.onPadFallbackButton(r=>{if(!psFb.on||!r||BI[r.b]==null)return;if(psFb.pad){fbApply(r);return}
+    /* listening: the first presses wait a moment for Chromium; a pad it lists by then works by itself (the press was its) */
+    psFb.q.push(r);if(psFb.q.length>12)psFb.q.shift();if(psFb.wait)return;
+    psFb.wait=setTimeout(()=>{psFb.wait=0;const q=psFb.q;psFb.q=[];if(!psFb.on)return;if(realPads().length){fbOff();return}
+      fbPad();q.forEach((x,k)=>setTimeout(()=>fbApply(x),40+k*60))},250)});
+}
 function padSeeReal(){const L=padSee.list;if(!L.length||L.some(x=>x.style==="xbox"))return null;const kinds=[...new Set(L.map(x=>x.style))];return kinds.length===1?L.find(x=>x.style===kinds[0]):null}
 function padStyleOf(id){const i=padInfo(id);if(!i.virtual)return i.style;const r=padSeeReal();return r?r.style:"xbox"}
 function padSeeName(id){if(!padInfo(id).virtual)return "";const r=padSeeReal();if(!r)return "";const n=(PAD_MODELS[r.vendor]||{})[r.product]||(PAD_MODELS[r.vendor]||{})["*"]||"Controller";return n+" (through Steam / DS4Windows)"}
@@ -3779,7 +4316,7 @@ window.BS_padName=()=>padName?padName_(padName):"";window.BS_padStyleOf=padStyle
 function padStatus(gp){if(!document.hasFocus())return; // unfocused, Chromium hides pads: not a real disconnect
   const id=gp?gp.id:"";if(id===padSeen)return;const was=padSeen;padSeen=id;renderHints.sig="";renderHints();const el=$("padStat");if(el){el.classList.toggle("on",!!gp);el.title=gp?padName_(id):"No controller"}
   if(was===null)return; // first look at startup: no toast
-  if(gp){toast(`${padName_(id)} connected`);rumble(.4,.4,120);try{api.log&&api.log(`controller: ${id} (${gp.mapping||"no mapping"}, ${gp.buttons.length} buttons) → ${padName_(id)}, ${padStyleOf(id)} prompts`)}catch{}}else{toast("Controller disconnected");if(inputMode==="pad"){setInput("kbd");renderHints.sig="";renderHints()}}} // no controller left: keyboard prompts, not A/B
+  if(gp){if(!ANDROID)padPrime=performance.now()+1500; /* (beta.12, Windows / Linux) a pad connecting: its first moment's presses are only noted (pollBody); the Thor's own pad is always there */toast(`${padName_(id)} connected`);rumble(.4,.4,120);try{api.log&&api.log(`controller: ${id} (${gp.mapping||"no mapping"}, ${gp.buttons.length} buttons) → ${padName_(id)}, ${padStyleOf(id)} prompts`)}catch{}}else{toast("Controller disconnected");if(inputMode==="pad"){setInput("kbd");renderHints.sig="";renderHints()}}} // no controller left: keyboard prompts, not A/B
 function sendShelfInfo(){try{if(!api.shelfInfo)return;const n=allShelves.filter(s=>s.kind!=="home").reduce((a,s)=>a+(s.games?s.games.length:0),0);api.shelfInfo({summary:`${n} games · ${allShelves.filter(s=>s.kind!=="home").length} shelves`,glyphs:glyphStyle(),swap:PADMAP.swap})}catch(e){}}
 
 /* ---------- keyboard ---------- */
@@ -3832,11 +4369,13 @@ addEventListener("keydown",e=>{
     if(dir){if(!padNav(pn,dir)&&(k==="ArrowUp"||k==="ArrowDown"))panelScroll(pn,k==="ArrowDown"?1:-1)}
     else if(k==="q"||k==="Q"||k==="PageUp"){if(!e.repeat)custStep(-1)}else if(k==="e"||k==="E"||k==="PageDown"){if(!e.repeat)custStep(1)}
     else if(k==="Enter"||k===" "){if(!e.repeat&&!padActivate(pn)&&document.activeElement&&pn.contains(document.activeElement))document.activeElement.click()}
-    else if(k==="Escape"||k==="Backspace"||k==="t"||k==="T"){if(!e.repeat&&!((k==="Escape"||k==="Backspace")&&czClosePick()))closeCustomize()}else if(k==="F11")api.toggleFullscreen();else return;e.preventDefault();return}
-  if(mode==="note"){e.preventDefault();setInput("kbd");const k=e.key;if(e.repeat)return;if(k==="ArrowLeft"||k==="ArrowUp"||(k==="Tab"&&e.shiftKey))noteMove(-1);else if(k==="ArrowRight"||k==="ArrowDown"||k==="Tab")noteMove(1);else if(k==="Enter"||k===" ")notePick();else if(k==="Escape"||k==="Backspace")noteClose();return} // (beta.7) the note card
-  if(mode==="achv"){const k=e.key;setInput("kbd");if(k==="q"||k==="Q"||(k==="Tab"&&e.shiftKey)){e.preventDefault();achTab(-1)}else if(k==="e"||k==="E"||k==="Tab"){e.preventDefault();achTab(1)}else if(k==="ArrowDown")achMove(1);else if(k==="ArrowUp")achMove(-1);else if(k==="ArrowRight")achSide(1);else if(k==="ArrowLeft")achSide(-1);else if(k==="Escape"||k==="Backspace"||k==="Enter"){if(!e.repeat)closeAchievements()}else return;e.preventDefault();return}
+    else if(k==="Escape"||k==="Backspace"||k==="t"||k==="T"){if(!e.repeat&&!((k==="Escape"||k==="Backspace")&&czClosePick()))closeCustomize()}else if(k==="F11")bsF11();else return;e.preventDefault();return}
+  if(mode==="note"){e.preventDefault();setInput("kbd");noteKeys();const k=e.key;
+    if(NOTE.body&&/^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End)$/.test(k)){const pg=NOTE.body.clientHeight*.85;noteScroll(k==="ArrowUp"?-80:k==="ArrowDown"?80:k==="PageUp"?-pg:k==="PageDown"?pg:k==="Home"?-1e6:1e6,/^Page/.test(k));return} /* (beta.14) the patch notes scroll */
+    if(e.repeat)return;if(k==="ArrowLeft"||k==="ArrowUp"||(k==="Tab"&&e.shiftKey))noteMove(-1);else if(k==="ArrowRight"||k==="ArrowDown"||k==="Tab")noteMove(1);else if(k==="Enter"||k===" ")notePick();else if(k==="Escape"||k==="Backspace")noteClose();return} // (beta.7) the note card
+  if(mode==="achv"){const k=e.key;setInput("kbd");if(k==="q"||k==="Q"||(k==="Tab"&&e.shiftKey)){e.preventDefault();achTab(-1)}else if(k==="e"||k==="E"||k==="Tab"){e.preventDefault();achTab(1)}else if(k==="s"||k==="S"){if(!e.repeat)achSortStep()}else if(k==="ArrowDown")achMove(1);else if(k==="ArrowUp")achMove(-1);else if(k==="ArrowRight")achSide(1);else if(k==="ArrowLeft")achSide(-1);else if(k==="Escape"||k==="Backspace"||k==="Enter"){if(!e.repeat)closeAchievements()}else return;e.preventDefault();return}
   // (beta.7) Details' More menu: up / down walk it, Enter picks (Esc closes it, through back())
-  if(mode==="details"&&!$("dMenu").hidden){const dir={ArrowUp:"up",ArrowDown:"down",ArrowLeft:"up",ArrowRight:"down"}[e.key];if(dir){e.preventDefault();setInput("kbd");padNav($("dMenu"),dir);return}if(e.key==="Enter"||e.key===" "){e.preventDefault();if(!e.repeat&&!padActivate($("dMenu"))&&document.activeElement&&$("dMenu").contains(document.activeElement))document.activeElement.click();return}}
+  if(mode==="details"&&!$("dMenu").hidden){const dir=(DV2?{ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right"}:{ArrowUp:"up",ArrowDown:"down",ArrowLeft:"up",ArrowRight:"down"})[e.key]; /* (beta.14, Windows: More is a row of pills) */if(dir){e.preventDefault();setInput("kbd");padNav($("dMenu"),dir);return}if(e.key==="Enter"||e.key===" "){e.preventDefault();if(!e.repeat&&!padActivate($("dMenu"))&&document.activeElement&&$("dMenu").contains(document.activeElement))document.activeElement.click();return}}
   const k=e.key;let handled=true;setInput("kbd");
   // Scroll speed "relaxed": held arrow keys repeat no faster than this (the keyboard's own repeat rate sets the rest)
   if((k==="ArrowRight"||k==="ArrowLeft")&&e.repeat&&scrollCfg.kbd){const now=performance.now();if(now-kbdMoveAt<scrollCfg.kbd){e.preventDefault();return}kbdMoveAt=now}
@@ -3859,7 +4398,7 @@ addEventListener("keydown",e=>{
   else if(k==="Home"||k==="p"||k==="P"){if(e.repeat){}else if((mode==="browse"||mode==="details")&&api.openShelfMenu&&cfgInfo&&cfgInfo.config.ui.homeMenu!==false)shelfHome();else if(k==="Home"&&(mode==="browse"||mode==="details"))go(0)}
   else if(k==="s"||k==="S"){if(!e.repeat&&(mode==="browse"||mode==="details"))Setup.open()}
   else if(k==="t"||k==="T"){if(!e.repeat)toggleCustomize()}
-  else if(k==="F11"){api.toggleFullscreen()}
+  else if(k==="F11"){bsF11()}
   else if(k==="Enter"){
     // On the shelf, Enter always plays (even if a button still has focus from a click).
     const inPanel=e.target&&e.target.closest&&e.target.closest(".details button,.settings button,.settings input");
@@ -3882,7 +4421,7 @@ addEventListener("pointerdown",e=>{if(mode!=="museum"||window.Museum&&!Museum.is
 addEventListener("pointermove",e=>{if(!musDrag)return;const dx=e.clientX-musDrag.x,dy=e.clientY-musDrag.y;musDrag.x=e.clientX;musDrag.y=e.clientY;Museum.turn(dx*.07,-dy*.07)},{capture:true});
 addEventListener("pointerup",()=>{musDrag=null},{capture:true});
 addEventListener("pointercancel",()=>{musDrag=null},{capture:true});
-let drag=null,dragMoved=false;const HOLD_PICK=350; // (ms held still before a box can be dragged to a new place)
+let drag=null,dragMoved=false;const HOLD_PICK=350;const slotTap={at:0,i:-1,t:0}; /* (beta.12, Android: the double tap on the case you're on) */ // (ms held still before a box can be dragged to a new place)
 $("scene").addEventListener("pointerdown",e=>{if(mode!=="browse")return;const sl=e.target.closest(".slot");drag={x:e.clientX,t0:performance.now(),onSel:!!(sl&&slots[sel]&&sl===slots[sel].el),last:e.clientX,acc:0,spin0:spin} /* spin0: a drag carries on from the angle the box already has (right stick, last drag) instead of snapping to the front */;dragMoved=false});
 addEventListener("pointermove",e=>{if(!drag)return;const dx=e.clientX-drag.x;if(Math.abs(dx)>8)dragMoved=true;if(!dragMoved)return;
   if(drag.onSel){spin=drag.spin0+dx*.6;spinT=spin;slots[sel].box.classList.add("free");applyRotation()}
@@ -3913,7 +4452,12 @@ window.BS_TOUCH=(()=>{let mk=null;
   function zoom(){
     if(mode==="inspect"&&!rd.open)return{min:.88,max:2.6,get:()=>isp.tz,set(z){isp.tz=Math.max(.88,Math.min(2.6,z));if(isp.tz<=.9)isp.tz=.88;isp.last=performance.now()},
       pan:()=>[isp.tpx,isp.tpy],setPan(x,y){const lim=Math.max(0,innerWidth*.35*(isp.tz-1));isp.tpx=Math.max(-lim,Math.min(lim,x));isp.tpy=Math.max(-lim,Math.min(lim,y));isp.last=performance.now()}};
-    if(rdr.open)return{min:1,max:3,get:()=>rdr.zoom,set(z){z=Math.max(1,Math.min(3,z));if(Math.abs(z-rdr.zoom)<.005)return;rdr.zoom=z<1.03?1:z;if(rdr.zoom===1)rdr.px=rdr.py=0;rdrClampPan();rdrApply();clearTimeout(rdrZoomT);rdrZoomT=setTimeout(rdrShow,180)},
+    /* (beta.12) a pinch in the manual reader: pan / setPan count from the screen's centre, as the pinch expects, so the
+       point between the fingers stays under them */
+    if(mode==="inspect"&&rd.open)return{min:1,max:4,get:()=>rd.z,set(z){rdFollow();rdZoomTo(z)},
+      pan(){const c=rdCentre();return [rd.px+c.cx-innerWidth/2,rd.py+c.cy-innerHeight/2]},
+      setPan(x,y){rdFollow();const c=rdCentre();rd.px=x-(c.cx-innerWidth/2);rd.py=y-(c.cy-innerHeight/2);rdClamp();rdApply()}};
+    if(rdr.open)return{min:1,max:3,get:()=>rdr.zoom,set(z){z=Math.max(1,Math.min(3,z));rdr.zAt=performance.now();if(Math.abs(z-rdr.zoom)<.005)return;rdr.zoom=z<1.03?1:z;if(rdr.zoom===1)rdr.px=rdr.py=0;rdrClampPan();rdrApply();clearTimeout(rdrZoomT);rdrZoomT=setTimeout(rdrShow,180)},
       panBy(dx,dy){rdrPan(-dx,-dy)}};
     if(mode==="museum"&&window.Museum&&!musFind.open&&!tvS.guide&&!musRoom.open&&!musFit.open){const h=musHand();
       if(h.reading)return{ratio:1.3,step(d){Museum.readerZoom(d);renderMusHints()},panBy(dx,dy){Museum.readerPan(-dy/innerHeight*1.6)}};
@@ -3923,6 +4467,10 @@ window.BS_TOUCH=(()=>{let mk=null;
   // whatever they showed (on the Thor, its own controller's buttons) instead of switching to keyboard keys.
   function back(){const t=document.activeElement||document.body,o={key:"Escape",code:"Escape",keyCode:27,which:27,bubbles:true,cancelable:true};
     touchBack=true;try{t.dispatchEvent(new KeyboardEvent("keydown",o));t.dispatchEvent(new KeyboardEvent("keyup",o))}finally{touchBack=false}}
+  /* (beta.12) a swipe up on the shelf opens Details, a swipe down on Details (scrolled to its top) closes it: the same
+     paths as I and B, without the hints switching to keyboard keys */
+  function details(open){if(open){if(mode==="browse"&&!qm.open&&curGame()){touchBack=true;try{openDetails()}finally{touchBack=false}return true}return false}
+    if(mode==="details"&&!settingsOpen()&&$("dMenu").hidden){if([$("details"),document.querySelector("#details .d-body"),document.querySelector("#details .d-pane.on")].some(x=>x&&x.scrollTop>4))return false;back();return true}return false} /* (not with Settings or the More menu over it, nor a page scrolled down) */
   // museum(): the top-screen museum by touch (Android's touch layer; nothing else calls it). Every move goes through the
   // same paths as the pad (Museum.move / turn, A = museumActivate, B = museumBack), so the wall's racing, sounds and the
   // bottom screen follow as they do for a button. null while a list / menu / the TV guide is over the wall (their own
@@ -3938,10 +4486,30 @@ window.BS_TOUCH=(()=>{let mk=null;
         if(!p)return;const r=Museum.bottomRow&&Museum.bottomRow();if(!r)return;
         if(p.row!==r.row){Museum.move(0,p.row>r.row?1:-1);return} // a case on another row: go to that row first
         if(p.sel)museumActivate();else if(Museum.pickCol(p.col))bsSelectSoon()}}}
-  return{screen,hswipe,mark,cancel,zoom,back,museum}})();
+  return{screen,hswipe,mark,cancel,zoom,back,museum,details}})();
+/* (beta.12) the same pinch on the Steam Deck's screen and Windows / Linux touch screens (the Android build has its own,
+   android-touch.js): two fingers zoom around the point between them and move what's zoomed, in the manual reader, the
+   magazines & guides reader, Inspect and the museum (whatever BS_TOUCH.zoom() says is on screen). Passive listeners,
+   at most one zoom step a frame, nothing at all until a second finger lands */
+if(!ANDROID)(()=>{const pts=new Map();let pz=null,raf=0;
+  const two=()=>{const v=[...pts.values()];return v.length===2?v:null},dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y),mid=(a,b)=>[(a.x+b.x)/2,(a.y+b.y)/2];
+  function apply(){raf=0;const p=pz,v=two();if(!p||!v)return;const d=dist(v[0],v[1]),[mx,my]=mid(v[0],v[1]),tz=p.tz,dmx=mx-p.m[0],dmy=my-p.m[1];
+    if(tz.get){const z0=tz.get();tz.set(p.z0*d/p.d0);const r=tz.get()/z0;
+      if(tz.pan){const [px,py]=tz.pan(),cx=innerWidth/2,cy=innerHeight/2;tz.setPan(mx-cx-(p.m[0]-cx-px)*r,my-cy-(p.m[1]-cy-py)*r)}else if(tz.panBy&&(dmx||dmy))tz.panBy(dmx,dmy)}
+    else{while(d/p.ref>=tz.ratio){tz.step(1);p.ref*=tz.ratio}while(d/p.ref<=1/tz.ratio){tz.step(-1);p.ref/=tz.ratio}if(tz.panBy&&(dmx||dmy))tz.panBy(dmx,dmy)}
+    p.m=[mx,my]}
+  addEventListener("pointerdown",e=>{if(e.pointerType!=="touch")return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});const v=two();if(!v||pz)return;
+    const tz=BS_TOUCH.zoom&&BS_TOUCH.zoom();if(!tz)return;try{BS_TOUCH.cancel(true)}catch{} /* (the first finger's drag stops: this is a pinch) */
+    pz={tz,d0:Math.max(1,dist(v[0],v[1])),ref:Math.max(1,dist(v[0],v[1])),m:mid(v[0],v[1]),z0:tz.get?tz.get():1}},{capture:true,passive:true});
+  addEventListener("pointermove",e=>{const q=pts.get(e.pointerId);if(!q)return;q.x=e.clientX;q.y=e.clientY;if(pz&&!raf)raf=requestAnimationFrame(apply)},{capture:true,passive:true});
+  const up=e=>{if(!pts.delete(e.pointerId))return;if(pz&&pts.size<2){pz=null;if(raf){cancelAnimationFrame(raf);raf=0}if(rd.open)setTimeout(()=>{if(rd.open)showSpread(false)},200)}};
+  addEventListener("pointerup",up,{capture:true,passive:true});addEventListener("pointercancel",up,{capture:true,passive:true});
+  /* (a finger whose lift never arrived, the window losing focus mid-touch: forgotten, so one later finger is never taken for two) */
+  const forget=()=>{pts.clear();pz=null};addEventListener("blur",forget);document.addEventListener("visibilitychange",()=>{if(document.hidden)forget()});
+  window.BS_PINCH={active:()=>!!pz}})();
 
 /* ---------- gamepad ---------- */
-const prevBtn={};let held={dir:0,t0:0,tl:0},padSpinActive=false,padName="",quitHoldAt=0,comboCool=0;
+const prevBtn={};let held={dir:0,t0:0,tl:0},padSpinActive=false,padName="",quitHoldAt=0,comboCool=0,padPrime=0;const padsPrimed=new Set();
 // A short press that fires on release, so Start/Back can also be held together as the quit combo
 const COMBO_BTNS={"start+back":[8,9],"lb+rb+start":[4,5,9],"l3+r3":[10,11],"back+b":[8,1]};const comboMemo={src:null,sw:null,out:null};
 const tapAt={};
@@ -3986,16 +4554,23 @@ async function smoothTest(){
   // each standing still and scrolling. V: [name, css, per-move fn, window mode, still]
   const near=n=>()=>slots.forEach((x,k)=>{if(x&&x.el)x.el.style.visibility=Math.abs(k-sel)>n?"hidden":""}),unnear=()=>slots.forEach(x=>{if(x&&x.el)x.el.style.visibility=""});
   const wasFull=Math.abs(innerHeight-screen.height)<4&&Math.abs(innerWidth-screen.width)<4; if(api.winMode)await api.winMode("full").catch(()=>{}); // (it runs from full screen; put back how it was at the end)
-  const V=[["full screen, standing still","",null,"full",true],["full screen, scrolling","",null,"full"],["full screen, flat cases",".slot,.box{transform-style:flat!important}",null,"full"],
+  /* (beta.12) Android has one window: standing still, a step at a time, a direction held (fast, as when racing through a
+     shelf), and the held run again with flat cases; the results show on screen at the end (the log is out of reach on a handheld) */
+  /* (and three that each take one thing away while racing along, so the card shows which costs the most on this device:
+     the moving backdrop, the cases further out than four each side, the cases' depth) */
+  const still_=()=>document.body.classList.add("bs-still");
+  const V=ANDROID?[["standing still","",null,null,true],["scrolling, a step at a time","",null,null],["scrolling fast, held","",null,null,false,true],
+    ["fast, backdrop paused","",still_,null,false,true],["fast, 4 cases each side","",near(4),null,false,true],["fast, flat cases",".slot,.box{transform-style:flat!important}",null,null,false,true]]:
+    [["full screen, standing still","",null,"full",true],["full screen, scrolling","",null,"full"],["full screen, flat cases",".slot,.box{transform-style:flat!important}",null,"full"],
     ["maximized window, standing still","",null,"max",true],["maximized window, scrolling","",null,"max"],["half-size window, standing still","",null,"half",true],["half-size window, scrolling","",null,"half"],
     ["full screen again, standing still","",null,"full",true],["full screen again, scrolling","",null,"full"]];
   const css=document.createElement("style");document.head.append(css);
-  const ban=document.createElement("div");ban.style.cssText="position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:99;padding:6px 14px;border-radius:999px;background:rgba(0,0,0,.72);color:#fff;font:600 14px/1.3 Lexend,system-ui,sans-serif;pointer-events:none";document.body.append(ban);
+  const ban=document.createElement("div");ban.style.cssText="position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:99;padding:6px 14px;border-radius:999px;background:rgba(0,0,0,.72);color:#fff;font:600 14px/1.3 'Mona Sans',system-ui,sans-serif;pointer-events:none";document.body.append(ban);
   smoothTest.stop=false;
   const wait=ms=>new Promise(r=>setTimeout(r,ms)),gaps=[];let sampling=false,prev=0;
   const loop=t=>{if(sampling&&prev)gaps.push(t-prev);prev=t;if(smoothTest.on)requestAnimationFrame(loop)};requestAnimationFrame(loop);
-  const sample=async(ms,scroll)=>{gaps.length=0;prev=0;sampling=true;const t0=performance.now();let dir=1,n=0;
-    while(performance.now()-t0<ms&&!smoothTest.stop){if(scroll){move(dir);if(++n%8===0)dir=-dir;if(sample.fn)sample.fn()}lastInputAt=performance.now();await wait(scroll?120:100)}
+  const sample=async(ms,scroll,fast)=>{gaps.length=0;prev=0;sampling=true;const t0=performance.now();let dir=1,n=0;
+    while(performance.now()-t0<ms&&!smoothTest.stop){if(scroll){move(dir);if(++n%(fast?24:8)===0)dir=-dir;if(sample.fn)sample.fn()}lastInputAt=performance.now();if(ANDROID&&window.BS_METER)BS_METER.input();await wait(fast?85:scroll?120:100)} /* (Android: counted as input, as the pad is, so the idle pause of the backdrop doesn't start mid-test) */
     sampling=false;return gaps.slice()};
   const stat=(g,ref)=>{const a=g.slice().sort((x,y)=>x-y),avg=a.reduce((x,y)=>x+y,0)/Math.max(1,a.length);return{fps:Math.round(1000/avg),slow:Math.round(100*a.filter(x=>x>ref*1.5).length/Math.max(1,a.length)),p95:+(a[Math.floor(a.length*.95)]||0).toFixed(1),worst:Math.round(a[a.length-1]||0)}};
   const res=[];
@@ -4004,12 +4579,22 @@ async function smoothTest(){
     const idle=(await sample(1200,false)).sort((x,y)=>x-y),ref=idle[Math.floor(idle.length/2)]||16.7;
     const fx=window.ThemeFx&&ThemeFx._state(),pf=window.Perf?Perf.get():{},gpu=(window.Perf&&Perf.detect().gpu)||"";
     api.log&&api.log(`smoothness test: start · refresh ~${Math.round(1000/ref)} Hz · window ${innerWidth}x${innerHeight} @${devicePixelRatio}x (${Math.round(innerWidth*devicePixelRatio)}x${Math.round(innerHeight*devicePixelRatio)} px) · performance ${pf.level||"?"}${pf.auto?" (auto)":""} · effects ${document.body.classList.contains("fx")?"on":"off"} · theme ${(document.body.className.match(/theme-(\w+)/)||[])[1]||"?"} · background ${bgMode()} · theme canvas ${fx?fx.W+"x"+fx.H:"-"} · ${slots.length} cases · GPU ${gpu.slice(0,90)}`);
-    let wm="full";for(let i=0;i<V.length&&!smoothTest.stop;i++){const [name,rule,fn,mode,still]=V[i];css.textContent=rule;unnear();sample.fn=fn||null;if(fn)fn();
+    let wm="full";for(let i=0;i<V.length&&!smoothTest.stop;i++){const [name,rule,fn,mode,still,fast]=V[i];css.textContent=rule;unnear();if(ANDROID)document.body.classList.remove("bs-still");sample.fn=fn||null;if(fn)fn();
       if(mode&&mode!==wm&&api.winMode){wm=mode;ban.textContent=`Smoothness test: switching to a ${mode==="full"?"full-screen":mode==="max"?"maximized":"half-size"} window…`;await api.winMode(mode).catch(()=>{});await wait(1800)}ban.textContent=`Smoothness test ${i+1} of ${V.length}: ${name} (any button stops it)`;await wait(500);if(smoothTest.stop)break;
-      const r=stat(await sample(3000,!still),ref);res.push({name,...r});api.log&&api.log(`smoothness test: ${name.padEnd(34)} ${innerWidth*devicePixelRatio|0}x${innerHeight*devicePixelRatio|0} px · ${String(r.fps).padStart(3)} fps · ${String(r.slow).padStart(2)}% slow frames · 95% within ${r.p95} ms · worst ${r.worst} ms`)}
+      const r=stat(await sample(ANDROID?4000:3000,!still,fast),ref);res.push({name,...r});api.log&&api.log(`smoothness test: ${name.padEnd(34)} ${innerWidth*devicePixelRatio|0}x${innerHeight*devicePixelRatio|0} px · ${String(r.fps).padStart(3)} fps · ${String(r.slow).padStart(2)}% slow frames · 95% within ${r.p95} ms · worst ${r.worst} ms`)}
     if(smoothTest.stop)api.log&&api.log("smoothness test: stopped early");
-  }finally{smoothTest.on=false;css.remove();ban.remove();unnear();if(api.winMode)api.winMode(wasFull?"full":"max").catch(()=>{})}
-  toast(smoothTest.stop?"Smoothness test stopped":"Smoothness test done: the results are in the log");return res}
+  }finally{smoothTest.on=false;css.remove();ban.remove();unnear();if(ANDROID)document.body.classList.remove("bs-still");if(api.winMode)api.winMode(wasFull?"full":"max").catch(()=>{})}
+  if(ANDROID&&res.length)smoothCard(res,smoothTest.stop);else toast(smoothTest.stop?"Smoothness test stopped":"Smoothness test done: the results are in the log");return res}
+/* (beta.12, Android) the smoothness test's results on screen: a row per round (frames a second, slow frames, the worst),
+   a word on each (smooth / a little uneven / stutters), gone at the next press or touch (or after a minute). No frame loop:
+   a slow timer watches for the next input */
+function smoothCard(res,stopped){const el=document.createElement("div");el.id="smoothCard";const esc=qsEsc;
+  const word=r=>r.slow<=3&&r.worst<60?["Smooth","ok"]:r.slow<=10?["A little uneven","meh"]:["Stutters","bad"];
+  el.innerHTML=`<div class="sc-box"><b>Smoothness test${stopped?" (stopped early)":""}</b><small>${esc(String(Math.round(innerWidth*devicePixelRatio)))} × ${esc(String(Math.round(innerHeight*devicePixelRatio)))} · ${esc((window.Perf&&Perf.get().level)||"")}</small>
+    ${res.map(r=>{const [w,c]=word(r);return `<div class="sc-row"><span>${esc(r.name)}</span><em class="${c}">${w}</em><i>${r.fps} fps · ${r.slow}% slow · worst ${r.worst} ms</i></div>`}).join("")}
+    <small>Saved in the log too · press any button to close</small></div>`;
+  document.body.appendChild(el);const t0=lastInputAt,shut=()=>{clearInterval(iv);el.remove()};
+  const iv=setInterval(()=>{if(lastInputAt>t0+50||performance.now()-t0>60000)shut()},300);el.addEventListener("pointerdown",shut)}
 let pollLast=-1e9,padF=1;
 let slowPoll=false;
 function anyPad(){let L=null;try{L=navigator.getGamepads?navigator.getGamepads():null}catch{}if(!L)return false;for(let i=0;i<L.length;i++)if(L[i])return true;return false}
@@ -4057,7 +4642,7 @@ window.BS_activePad=activePad;
    switch shelves, Home opens the Home menu. Held sideways (Settings): the D-pad turned, 2 confirms, 1 goes back. The
    DolphinBar's own HID entries in Chromium's list are left out (their reports aren't a pad's: WM_RAW). A hand cursor
    follows the pointer, and the remote gives a short rumble as it moves onto something you can click, like on a Wii. */
-const WM_RAW=/057e[^0-9a-f]*(0306|0330)/i,WM_CLICK='button,a,.slot,.tab,[role="button"],.qm-opt,.bp-row,.hint,.sp-opt,select,input';
+const WM_RAW=/057e\D{0,12}(0306|0330)/i, /* (beta.12) Chromium names it "Vendor: 057e Product: 0306": "Product" has hex letters (d, c), which the old [^0-9a-f]* refused, so the raw remote was never left out and took turns with the real pad */WM_CLICK='button,a,.slot,.tab,[role="button"],.qm-opt,.bp-row,.hint,.sp-opt,select,input';
 let wmPad=null;const wmHand={el:null,seenAt:0,over:null,rumbleAt:0};
 function wmButtons(b,hold){const on=k=>!!(b&k),B=new Array(17).fill(false),up=on(0x800),dn=on(0x400),lf=on(0x100),rt=on(0x200);
   // (the reader's bits: Left 0x100, Right 0x200, Down 0x400, Up 0x800, Plus 0x1000; 2 0x1, 1 0x2, B 0x4, A 0x8, Minus 0x10, Home 0x80)
@@ -4082,20 +4667,34 @@ addEventListener("pointerup",()=>{if(wmHand.el)wmHand.el.classList.remove("press
 function pollBody(t){
   let gp=activePad();
   padStatus(gp);if(mode==="homemenu")return;
+  if((window.BS_PICK&&BS_PICK.isOpen())||(window.BS_THEMES&&BS_THEMES.isOpen())){if(gp)for(let i=0;i<gp.buttons.length;i++)prevBtn[i]=!!(gp.buttons[i]&&gp.buttons[i].pressed);return} /* (beta.12) Linux Game Mode's file browser has the controller; what's held when it closes isn't a new press */
+  /* the dimmed screen first, for every screen below: a press lifts it (and does nothing else) under the tour and the Android
+     build's own screens too; they used to take the pad before it, so the screen stayed dark there */
+  if(gp&&document.hasFocus()&&dimPad(viewOf(gp),t))return;
   // a screen of the Android build's own that reads the pad itself while it's up (the handheld Art Studio): the shelf's
   // edges are kept in step with what's held, so the press that closes it doesn't land on the shelf too
   if(gp&&window.BS_MODAL){const vg=viewOf(gp);if(BS_MODAL(vg,t)){for(let i=0;i<vg.buttons.length;i++)prevBtn[i]=!!(vg.buttons[i]&&vg.buttons[i].pressed);prevBtn.v=prevBtn.h=true;held.dir=0;return}}
   /* (beta.11, Windows) the shelf tour (tour.js) has the controller while it's up; edges kept in step as above */
   if(gp&&window.BS_TOUR&&BS_TOUR.on()){const vg=viewOf(gp);if(document.hasFocus()){if(vg.buttons.some(b=>b&&b.pressed))setInput("pad");BS_TOUR.pad(vg,t)}for(let i=0;i<vg.buttons.length;i++)prevBtn[i]=!!(vg.buttons[i]&&vg.buttons[i].pressed);prevBtn.v=prevBtn.h=true;held.dir=0;return}
-  gp=viewOf(gp); // A/B swapped here when the confirm button is B (Settings → Controller), for every screen below
-  if(gp&&document.hasFocus()&&dimPad(gp,t))return; // the press that lifted the dimmed screen does nothing else
-  /* (upstream beta.12) Find a game (find.js) has the controller while it's up; edges kept in step so nothing it pressed acts on the shelf after */
+  /* (beta.12) Find a game (find.js) has the controller while it's up; edges kept in step as above */
   if(gp&&window.BS_FIND&&BS_FIND.isOpen()){const vg=viewOf(gp);if(document.hasFocus()){if(vg.buttons.some(b=>b&&b.pressed))setInput("pad");BS_FIND.pad(vg,t)}for(let i=0;i<vg.buttons.length;i++)prevBtn[i]=!!(vg.buttons[i]&&vg.buttons[i].pressed);prevBtn.v=prevBtn.h=true;prevBtn.b8At=prevBtn.b9At=prevBtn.b10At=Infinity;held.dir=0;return}
+  gp=viewOf(gp); // A/B swapped here when the confirm button is B (Settings → Controller), for every screen below
   if(smoothTest.on){if(gp&&gp.buttons.some(b=>b&&b.pressed)){smoothTest.stop=true;dimSwallowPad=true}return} // the smoothness test: hands off (any button stops it)
   if(gp&&document.hasFocus()){
     hintsWake();
-    if(gp.id!==padName||padSee.ver!==padSeeVer){padName=gp.id;padSeeVer=padSee.ver;const st=padStyleOf(gp.id);if(st!==padStyle){padStyle=st;padStyleChanged()}else sendShelfInfo()}
+    const padSwitch=gp.id!==padName;if(gp.id!==padName||padSee.ver!==padSeeVer){if(!ANDROID&&!padsPrimed.has(gp.id)){padsPrimed.add(gp.id);padPrime=t+1500}padName=gp.id;padSeeVer=padSee.ver;const st=padStyleOf(gp.id);if(st!==padStyle){padStyle=st;padStyleChanged()}else sendShelfInfo()}
     const B=i=>!!(gp.buttons[i]&&gp.buttons[i].pressed),ax=gp.axes||[];
+    /* (beta.12, Windows / Linux) a controller just seen (at start-up, or just connected) can report a press it doesn't have for a moment (a pad
+       coming up through Steam did): Start "tapped" and the quick menu opened and closed at once. For 1.5 s the menu buttons' state is only
+       noted, so nothing acts on it */
+    /* (only the menu buttons, View 8, Start 9, Guide 16, wait: Chromium shows a pad only once a button is pressed, so holding
+       back every button ate the first real presses, a session's first one included) */
+    /* (a held View / Start waits for its release: Infinity, so its long press, Sort or the museum, never counts either) */
+    if(t<padPrime){for(const i of [8,9,16]){prevBtn[i]=B(i);tapAt[i]=0}prevBtn.b8At=B(8)?Infinity:0;prevBtn.b9At=B(9)?Infinity:0}
+    /* (beta.12) another pad took over (two pads listed, as a Wii remote's raw copy was): what it holds now is its starting
+       state, never a press or a release. The edges are shared between pads, so a switch read Start as pressed on one pad
+       and released on the other: the quick menu opened, and the next switch closed it */
+    if(padSwitch){for(let i=0;i<gp.buttons.length;i++)prevBtn[i]=B(i);for(const k in tapAt)tapAt[k]=0;prevBtn.v=prevBtn.h=true;prevBtn.b8At=B(8)?Infinity:0;prevBtn.b9At=B(9)?Infinity:0;held.dir=0}
     const h=(B(15)||ax[0]>.55)?1:(B(14)||ax[0]<-.55)?-1:0;
     const v=(B(13)||ax[1]>.7)?1:(B(12)||ax[1]<-.7)?-1:0;
     // Hold the quit combo (Settings → Controller; off there = off here too) on the shelf for a moment to quit (T)rustyShelf (a bar shows the progress)
@@ -4120,7 +4719,8 @@ function pollBody(t){
       edge(gp,0,()=>bpChoose());edge(gp,1,()=>bpDone(""));return;
     }
     if(mode==="shot"){if(h&&!prevBtn.h){setInput("pad");svStep(h)}prevBtn.h=!!h;prevBtn.v=!!v;edge(gp,4,()=>{setInput("pad");svStep(-1)});edge(gp,5,()=>{setInput("pad");svStep(1)});edge(gp,1,()=>{setInput("pad");svClose()});edge(gp,0,()=>{setInput("pad");svClose()});return} /* (beta.12) the screenshot viewer: left / right and LB / RB go through them, B (or A) back to Details */
-    if(mode==="note"){if(h&&!prevBtn.h){setInput("pad");noteMove(h)}prevBtn.h=!!h;prevBtn.v=!!v;edge(gp,0,()=>notePick());edge(gp,1,()=>noteClose());return} // (beta.7) the shelf's note card: A picks, B closes, left / right
+    if(mode==="note"){if(NOTE.body){const ry=Math.abs(ax[3]||0)>.25?ax[3]:0,sy=v+ry*1.4;if(sy){setInput("pad");noteScroll(sy*16)}} /* (beta.14) the patch notes: up / down or the right stick scroll, every frame while held */
+      if(h&&!prevBtn.h){setInput("pad");noteMove(h)}prevBtn.h=!!h;prevBtn.v=!!v;edge(gp,0,()=>notePick());edge(gp,1,()=>noteClose());return} // (beta.7) the shelf's note card: A picks, B closes, left / right
     if(mode==="sort"){
       if(h&&!prevBtn.h){setInput("pad");sortStep(h)}if(v&&!prevBtn.v){setInput("pad");spRow=1-spRow;play_("tick",{dir:v});renderSort()}prevBtn.v=!!v;prevBtn.h=!!h;
       edge(gp,0,()=>closeSort());edge(gp,1,()=>closeSort());edge(gp,9,()=>closeSort());edge(gp,4,()=>{closeSort();letter(-1)});edge(gp,5,()=>{closeSort();letter(1)});return;
@@ -4128,16 +4728,21 @@ function pollBody(t){
     if(mode==="achv"){
       if(v&&!prevBtn.v){setInput("pad");achMove(v)}if(h&&!prevBtn.h){setInput("pad");achSide(h)}prevBtn.v=!!v;prevBtn.h=!!h;
       const ry2=ax[3]||0;if(Math.abs(ry2)>.5&&t-(prevBtn.achT||0)>140){prevBtn.achT=t;achMove(ry2>0?1:-1)}
-      edge(gp,4,()=>achTab(-1));edge(gp,5,()=>achTab(1));edge(gp,1,()=>closeAchievements());edge(gp,0,()=>closeAchievements());return;
+      edge(gp,4,()=>achTab(-1));edge(gp,5,()=>achTab(1));edge(gp,3,()=>{setInput("pad");achSortStep()});edge(gp,1,()=>closeAchievements());edge(gp,0,()=>closeAchievements());return;
     }
     const padActive=gp.buttons.some(b=>b&&b.pressed)||ax.some(a=>Math.abs(a)>.2);
     if(mode==="museum"){if(padActive)setInput("pad");museumPad(gp,t,B,ax);return}
-    if(qm.open&&(mode==="browse"||mode==="details")){if(padActive)setInput("pad");const v=(B(13)||ax[1]>.6)?1:(B(12)||ax[1]<-.6)?-1:0,h=(B(15)||ax[0]>.6)?1:(B(14)||ax[0]<-.6)?-1:0;if(v){if(!prevBtn.qv){qmMove(v);prevBtn.qvT=t+380}else if(t>prevBtn.qvT){qmMove(v);prevBtn.qvT=t+120}}prevBtn.qv=!!v;if(h){if(!prevBtn.qh){qmSide(h);prevBtn.qhT=t+380}else if(t>prevBtn.qhT){qmSide(h);prevBtn.qhT=t+110}}prevBtn.qh=!!h;if(prevBtn[0]&&!B(0))qsHoldStop(); /* only letting go of A ends a hold A began: checking "A not down" every frame cancelled a held Enter / mouse press whenever a pad was plugged in */edge(gp,0,()=>qmPick());edge(gp,1,()=>qmBack());edge(gp,9,()=>qmClose());edge(gp,8,()=>qmClose());return}
+    if(qm.open&&(mode==="browse"||mode==="details")){if(padActive)setInput("pad");const v=(B(13)||ax[1]>.6)?1:(B(12)||ax[1]<-.6)?-1:0,h=(B(15)||ax[0]>.6)?1:(B(14)||ax[0]<-.6)?-1:0;if(v){if(!prevBtn.qv){qmMove(v);prevBtn.qvT=t+380}else if(t>prevBtn.qvT){qmMove(v);prevBtn.qvT=t+120}}prevBtn.qv=!!v;if(h){if(!prevBtn.qh){qmSide(h);prevBtn.qhT=t+380}else if(t>prevBtn.qhT){qmSide(h);prevBtn.qhT=t+110}}prevBtn.qh=!!h;if(prevBtn[0]&&!B(0))qsHoldStop(); /* only letting go of A ends a hold A began: checking "A not down" every frame cancelled a held Enter / mouse press whenever a pad was plugged in */edge(gp,0,()=>qmPick());edge(gp,1,()=>qmBack());edge(gp,9,()=>qmClose());edge(gp,8,()=>qmClose());edge(gp,4,()=>qsThemeStep(-1));edge(gp,5,()=>qsThemeStep(1)); /* (beta.14) LB / RB: the theme */return}
     if(mode==="inspect"){
       if(padActive)setInput("pad");
       const lx=ax[0]||0,ly=ax[1]||0,rx2=ax[2]||0,ry2=ax[3]||0;
       const sx=Math.abs(rx2)>.15?rx2:Math.abs(lx)>.15?lx:0, sy=Math.abs(ry2)>.15?ry2:Math.abs(ly)>.15?ly:0;
-      if(rd.open){edge(gp,3,()=>wrongManual());edge(gp,4,()=>rdTurn(-1));edge(gp,5,()=>rdTurn(1));edge(gp,14,()=>rdTurn(-1));edge(gp,15,()=>rdTurn(1));const hs=ax[0]>.55?1:ax[0]<-.55?-1:0;if(hs&&!prevBtn.hs)rdTurn(hs);prevBtn.hs=!!hs;/* D-pad via the edges above, stick separately: both fired for one D-pad press and skipped a spread */edge(gp,0,()=>rdTurn(1));edge(gp,1,()=>fixOn()?fixCancel():closeReader());edge(gp,2,()=>fixOn()?repairManual():closeReader()); /* (beta.9: in the fix menu, B leaves it and X repairs) */prevBtn.v=!!v;prevBtn.h=!!h;return}
+      if(rd.open){edge(gp,3,()=>wrongManual());edge(gp,4,()=>rdTurn(-1));edge(gp,5,()=>rdTurn(1));edge(gp,14,()=>rdTurn(-1));edge(gp,15,()=>rdTurn(1));const hs=ax[0]>.55?1:ax[0]<-.55?-1:0;if(hs&&!prevBtn.hs)rdTurn(hs);prevBtn.hs=!!hs;/* D-pad via the edges above, stick separately: both fired for one D-pad press and skipped a spread */edge(gp,0,()=>rdTurn(1));edge(gp,1,()=>fixOn()?fixCancel():closeReader());edge(gp,2,()=>fixOn()?repairManual():rdPages(!rd.one)); /* (beta.9: in the fix menu, B leaves it and X repairs) (beta.12: else X is one page or two) */
+        /* (beta.12) L2 / R2 zoom a step each press; zoomed in, the right stick (or the d-pad / left stick up and down) moves around the page */
+        {const {lt,rt}=trig(gp),zi=rt>.5,zo=lt>.5;if(zi&&!prevBtn.rdZi)rdStep(1);if(zo&&!prevBtn.rdZo)rdStep(-1);prevBtn.rdZi=zi;prevBtn.rdZo=zo;
+          if(rd.z>1){const mx=Math.abs(rx2)>.15?rx2:0,my=Math.abs(ry2)>.15?ry2:Math.abs(ly)>.3?ly:0,dp=(B(12)?-1:0)+(B(13)?1:0),k=18*padF;
+            if(mx||my||dp)rdPan(-mx*Math.abs(mx)*k*1.4,-(my*Math.abs(my)+dp*.6)*k*1.4)}}
+        prevBtn.v=!!v;prevBtn.h=!!h;return}
       const {lt,rt}=trig(gp);if(rt>.08)ispZoom(rt,padF);if(lt>.08)ispZoom(-lt,padF);
       // zoomed in: the left stick pans the view gently, the right stick turns the case; not zoomed: either stick turns it
       if(isp.tz>1){
@@ -4164,7 +4769,9 @@ function pollBody(t){
         let hh=h,vv=v;if(hh&&vv){if(Math.abs(ax[0]||0)>=Math.abs(ax[1]||0))vv=0;else hh=0}
         const pd=hh?(hh>0?"right":"left"):vv?(vv>0?"down":"up"):null;
         // up / down with nothing further that way: page through the text instead (the top of Details has no buttons)
-        const step=d=>{if(!padNav(panel,d)&&(d==="up"||d==="down"))panelScroll(panel,d==="down"?1:-1)};
+        /* (beta.14) on the trailer box ← → set its volume (turning its sound on first); up / down leave it as before */
+        const step=d=>{if(DV2&&mode==="details"&&panel.id==="details"&&(d==="left"||d==="right")&&document.activeElement===$("dTrailer")&&$("dTrailer").classList.contains("pad-focus")){boxVolStep(d==="right"?1:-1);return}
+          if(!padNav(panel,d)&&(d==="up"||d==="down"))panelScroll(panel,d==="down"?1:-1)};
         if(pd){setInput("pad");if(pd!==prevBtn.pd){prevBtn.pd=pd;prevBtn.pdT=t+380;step(pd)}else if(t>prevBtn.pdT){prevBtn.pdT=t+130;step(pd)}}else prevBtn.pd=null;
         // right stick: scroll the panel freely, faster the further it's pushed
         {const ry=ax[3]||0;if(Math.abs(ry)>.22){setInput("pad");panel.scrollTop+=ry*Math.abs(ry)*26*padF}}if(mode==="customize"){edge(gp,4,()=>custStep(-1));edge(gp,5,()=>custStep(1))}}
@@ -4192,9 +4799,9 @@ function pollBody(t){
         prevBtn[3]=B(3);
       }
       tap(gp,9,t,()=>{if(mode==="browse"||mode==="details")qmOpen()});if(B(9)&&!prevBtn.b9At)prevBtn.b9At=t;if(B(9)&&prevBtn.b9At&&t-prevBtn.b9At>650){prevBtn.b9At=0;tapAt[9]=0;setInput("pad");openSort()}if(!B(9))prevBtn.b9At=0;tap(gp,11,t,()=>openInspect());
-      /* (upstream beta.12) the left stick's click held for a moment, on its own: Find a game (find.js). A tap is still Shuffle; held together with the right stick's click it's the quit combo, never this */
+      /* (beta.12) the left stick's click held for a moment, on its own: Find a game (find.js). A tap is still Shuffle; held together with the right stick's click it's the quit combo, never this */
       if(B(10)&&B(11))prevBtn.b10At=Infinity;else if(B(10)&&!prevBtn.b10At)prevBtn.b10At=t;if(B(10)&&prevBtn.b10At&&t-prevBtn.b10At>600&&mode==="browse"&&window.BS_FIND){prevBtn.b10At=Infinity;tapAt[10]=0;setInput("pad");BS_FIND.open("pad")}if(!B(10))prevBtn.b10At=0;
-      tap(gp,10,t,()=>shuffle());tap(gp,8,t,()=>{if(mode==="customize")closeCustomize();else if(mode==="browse"||mode==="details")Setup.open()});if(B(8)&&!prevBtn.b8At)prevBtn.b8At=t;if(B(8)&&prevBtn.b8At&&t-prevBtn.b8At>650){prevBtn.b8At=0;tapAt[8]=0;setInput("pad");openMuseum()}if(!B(8))prevBtn.b8At=0;
+      tap(gp,10,t,()=>shuffle());tap(gp,8,t,()=>{if(mode==="customize")closeCustomize();else if(!ANDROID&&mode==="browse")openDetails();else if(!ANDROID&&mode==="details")closeDetails();else if(mode==="browse"||mode==="details")Setup.open()}); /* (beta.12, Windows / Linux) Minus / View opens the game's Details (and closes it); Settings is in the quick menu. The Thor keeps Minus for Settings. Held: the museum, as before */if(B(8)&&!prevBtn.b8At)prevBtn.b8At=t;if(B(8)&&prevBtn.b8At&&t-prevBtn.b8At>650){prevBtn.b8At=0;tapAt[8]=0;setInput("pad");openMuseum()}if(!B(8))prevBtn.b8At=0;
       edge(gp,4,()=>letter(-1));edge(gp,5,()=>letter(1));edge(gp,6,()=>sysStep(-1));edge(gp,7,()=>sysStep(1));
       const rx=ax[2]||0;
       // right stick turns the box the way Inspect does: the stick sets a target, the box eases after it, and it settles on the nearest side when you let go
@@ -4205,7 +4812,9 @@ function pollBody(t){
 }
 
 /* ---------- controller focus inside a panel ---------- */
-function padItems(root){return [...root.querySelectorAll("button,input[type=checkbox],select,a[href],summary")].filter(e=>!e.disabled&&!e.hidden&&e.offsetParent&&e.getClientRects().length)}
+/* (beta.14) the trailer's own speaker and volume bar are the mouse's: the d-pad lands on the trailer box (its sound is A, the
+   volume ← →), so the tiny speaker in the corner no longer catches the step down from the buttons above */
+function padItems(root){return [...root.querySelectorAll("button,input[type=checkbox],select,a[href],summary")].filter(e=>!e.disabled&&!e.hidden&&e.offsetParent&&e.getClientRects().length&&!e.closest(".dv-snd"))}
 // bring a control into view by scrolling only the panels that scroll (scrollIntoView also scrolled the whole app
 // sideways while a panel was still sliding in, which knocked the Details panel half off its place)
 // safety net: if anything still scrolls the app, put it straight back
@@ -4229,7 +4838,6 @@ function dGlide(el){if(ANDROID)return;const bar=$("details").querySelector(".d-a
 function padSet(root,el){root.querySelectorAll(".pad-focus").forEach(e=>e.classList.remove("pad-focus"));if(!el){if(root.id==="details")dGlide(null);return}el.classList.add("pad-focus");try{el.focus({preventScroll:true})}catch{}if(root.id==="details")dGlide(el); // (after the focus moves: the button left behind closes first)
   // the Details buttons sit in a bar pinned to the bottom: always in view, so moving onto them never scrolls the text
   if(el.closest(".d-actions")&&!(DV2&&root.id==="details"))return; /* (beta.12, Windows: the buttons are part of the page, which scrolls back to them) */
-  if(DV2&&root.id==="details")dvFocused(el);
   // scroll only the panel itself (scrollIntoView also scrolled the whole app sideways and dragged a hidden panel into view);
   // what's under the pinned button bar counts as out of view
   const sc=el.closest(".settings,.details,.d-scroll")||root;
@@ -4379,7 +4987,7 @@ addEventListener("keydown",e=>{if(mode!=="shot")return;const k=e.key;e.preventDe
 function openTrailer(){const g=curGame();if(!g||!g.info||!g.info.video)return;play_("open");
   pvHold();addEventListener("focus",()=>setTimeout(pvResume,300),{once:true}); /* (Details' own trailer waits while the full one plays; back to the app, it carries on) */api.openTrailer(g.info.video).then(r=>{if(r&&r.external)toast("Trailer opened in your browser")}).catch(e=>{toast(e.message);pvResume()})}
 $("dTrailer").addEventListener("click",()=>trailerA());{const b=$("dSound");if(b)b.addEventListener("click",()=>aSndToggle())} /* (beta.12, Android: the trailer's sound, on / off) */ /* (beta.12: on Windows / Linux the box's own sound; full screen on Y or when nothing plays there yet) */
-$("dMore").addEventListener("click",()=>{const d=$("dDesc"),m=$("dMore");const c=d.classList.toggle("clamp");m.textContent=c?"Read more":"Show less"});
+$("dMore").addEventListener("click",()=>{const d=$("dDesc"),m=$("dMore");const c=d.classList.toggle("clamp");m.textContent=c?(DV2?"More":"Read more"):(DV2?"Less":"Show less")}); /* (beta.14, Windows: More / Less, as in the mockup) */
 $("dPlay").addEventListener("click",play);$("dInspect").addEventListener("click",openInspect);$("dManual").addEventListener("click",()=>{openInspect();setTimeout(()=>{if(mode==="inspect"){ispAdvance();setTimeout(openReader,700)}},150)});$("dEmu").addEventListener("click",openEmulator);$("dClose").addEventListener("click",()=>closeDetails());
 $("launch").addEventListener("click",()=>{if($("lNote").classList.contains("on"))back()});
 $("themeBtn").addEventListener("click",toggleCustomize);$("setClose").addEventListener("click",closeCustomize);
@@ -4451,12 +5059,12 @@ async function refresh(keepPlace,lib){
   // (1.82) the settings file was locked when (T)rustyShelf started (antivirus, a sync tool): running on defaults, nothing saved
   if(cfgInfo&&cfgInfo.settingsBlocked&&!refresh.blockedSaid){refresh.blockedSaid=1;pendingNote="(T)rustyShelf couldn't read your settings (another program had the file open). Restart (T)rustyShelf to load them; changes made now aren't saved."}
   // (1.76) the old Background → Game artwork choice is now the Artwork theme (Windows' config.js does the same on load)
-  if(cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.background==="art"){cfgInfo.config.ui.theme="artwork";cfgInfo.config.ui.background="blur";api.saveConfig(cfgInfo.config).catch(()=>{})} /* a setting changed while the config was being re-read: keep it (its save is still on the way) */soundOn=cfgInfo.config.ui.sound!==false;if(window.Sound)Sound.set({enabled:soundOn,boot:cfgInfo.config.ui.bootSound||"chime",bootVolume:cfgInfo.config.ui.bootVolume==null?1:cfgInfo.config.ui.bootVolume,theme:cfgInfo.config.ui.soundTheme||"aero",volume:cfgInfo.config.ui.volume==null?.7:cfgInfo.config.ui.volume});if(window.Sound&&Sound.loadSongs&&!songsLoaded){songsLoaded=true;Sound.loadSongs(api,cfgInfo.config.ui.builtInSongs)}(window.Perf&&Perf.set(cfgInfo.config.ui.performance||"auto"),applyEffects());paintVol();themeOverride=null;themeCls();if(api.customThemes&&!loadCustomThemes.done){loadCustomThemes.done=1;loadCustomThemes()}buttonsPref=cfgInfo.config.ui.buttons||"auto";applyUiAll();updateSkipText();fresh=lib||await api.scan()}catch(err){toast(err.message);fresh=[]}
+  if(cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.background==="art"){cfgInfo.config.ui.theme="artwork";cfgInfo.config.ui.background="blur";api.saveConfig(cfgInfo.config).catch(()=>{})} /* a setting changed while the config was being re-read: keep it (its save is still on the way) */soundOn=cfgInfo.config.ui.sound!==false;if(window.Sound)Sound.set({enabled:soundOn,boot:cfgInfo.config.ui.bootSound||"chime",bootVolume:cfgInfo.config.ui.bootVolume==null?1:cfgInfo.config.ui.bootVolume,theme:cfgInfo.config.ui.soundTheme||"aero",volume:cfgInfo.config.ui.volume==null?.7:cfgInfo.config.ui.volume,byShelf:cfgInfo.config.ui.soundByShelf||{},...(cfgInfo.config.ui.instrument&&typeof cfgInfo.config.ui.instrument==="object"?{instrument:cfgInfo.config.ui.instrument}:{})});sndPacksInit();if(window.Sound&&Sound.loadSongs&&!songsLoaded){songsLoaded=true;Sound.loadSongs(api,cfgInfo.config.ui.builtInSongs)}(window.Perf&&Perf.set(cfgInfo.config.ui.performance||"auto"),applyEffects());paintVol();themeOverride=null;themeCls();if(api.customThemes&&!loadCustomThemes.done){loadCustomThemes.done=1;loadCustomThemes()}buttonsPref=cfgInfo.config.ui.buttons||"auto";applyUiAll();updateSkipText();fresh=lib||await api.scan()}catch(err){toast(err.message);fresh=[]}
   if(Array.isArray(fresh))lastLib=fresh;
   // a scan can take a few seconds: if you've moved on meanwhile (playing, museum, Inspect, mid-switch), apply it later
   if(keepPlace&&((mode!=="browse"&&mode!=="details")||sysBusy()||(window.BS_BUSY&&BS_BUSY()))){pendingLib=fresh;return} // (beta.10) mid-slide too: never rebuilt under a scroll
   pendingLib=null;pendingRefresh=false; // this refresh is newer than anything waiting
-  const prevId=cur()&&cur().id,prevItem=curGame()&&curGame().id; // where you are *now*, not when the scan started
+  const prevId=cur()&&cur().id,prevItem=rawItem()&&rawItem().id; // where you are *now*, not when the scan started. (beta.12) The tile itself, not a Surprise me pick showing on it: that put you on the picked game's own case (or slot 0)
   try{shelves=prepare(fresh)}catch(err){toast(err.message);shelves=[]}
   allShelves=shelves;setTimeout(sendShelfInfo,0);sortBy=(cfgInfo&&cfgInfo.config.ui.sort)||"az";filterBy=(cfgInfo&&cfgInfo.config.ui.filter)||"all";arrange();buildHome();
   if(!keepPlace&&openInto===null){const o=cfgInfo&&cfgInfo.config.ui.openInto;openInto=o==="home"||o==="museum"?o:"last"}
@@ -4469,8 +5077,20 @@ async function refresh(keepPlace,lib){
   if(!keepPlace&&!coversShownOnce)holdForCovers();
   // the background scan came back with changes somewhere else: the shelf in view is the same, so keep its cases as
   // they are (rebuilding it made every case and cover load in again, a visible stutter right after startup)
-  const slotSig=l=>l.map(g=>g.id+"|"+g.title+"|"+(g.art&&(g.art.icon?"i:"+g.art.icon:g.art.front)||"")+"|"+(g.art&&g.art.spine||"")+"|"+(isFav(g)?1:0)).join("\n");
-  if(keepPlace&&slots.length&&cur()&&cur().items.length===slots.length&&slotSig(cur().items)===slotSig(slots.map(x=>x.g))&&sel===slots.findIndex(x=>x.g.id===prevItem)){cur().items.forEach((g,i)=>{const o=slots[i].g;if(o.kind==="random"&&g.kind==="random"){cur().items[i]=o;return} /* keep the Shuffle tile's own object: it holds the pick being shown (and its fold-away timer) */if(o.art&&o.art.icon&&o.art.front&&g.art&&!g.art.front)g.art.front=o.art.front;slots[i].g=g});renderTabs();updateInfo();bootMark("kept-shelf")}
+  /* (beta.12) a game with an icon (Quiver's, a PC game's) counts its chosen cover too: only the cover made from its icon is
+     left out (it was drawn here). A cover picked for it used to change nothing in this signature, so its case kept the old one */
+  const slotSig=l=>l.map(g=>g.id+"|"+g.title+"|"+(g.art&&((g.art.icon?"i:"+g.art.icon+"|":"")+(g.art.madeFromIcon?"":g.art.front||""))||"")+"|"+(g.art&&g.art.spine||"")+"|"+(g.art&&g.art.back||"")+"|"+(isFav(g)?1:0)).join("\n"); /* (beta.14: the back too — a back picked in Art Studio never reached the case, which kept the old one while Inspect showed the new) */
+  /* (beta.14) only pictures changed for games already on the shelf (box art arriving while you rest): the cases stay and just
+     those swap their front, spine or back in place, as artUpdated / artPlaced do (Android: decoded first, one per frame).
+     Rebuilding took every case down and loaded every cover again. A picture taken away, or any other change, still rebuilds */
+  const artOf=g=>{const a=(g&&g.art)||{};return [a.madeFromIcon?"":a.front||"",a.spine||"",a.back||""]},baseSig=l=>l.map(g=>g.id+"|"+g.title+"|"+g.kind+"|"+(g.art&&g.art.icon||"")+"|"+(isFav(g)?1:0)+"|"+!!(g.romm&&g.romm.cloud)).join("\n");
+  const artSwap=keepPlace&&slots.length&&cur()&&cur().items.length===slots.length&&sel===slots.findIndex(x=>x.g.id===prevItem)&&baseSig(cur().items)===baseSig(slots.map(x=>x.g))&&cur().items.every((g,i)=>{const a=artOf(g),b=artOf(slots[i].g);return a.every((u,k)=>u===b[k]||!!u)});
+  if(keepPlace&&slots.length&&cur()&&cur().items.length===slots.length&&slotSig(cur().items)===slotSig(slots.map(x=>x.g))&&sel===slots.findIndex(x=>x.g.id===prevItem)){cur().items.forEach((g,i)=>{const o=slots[i].g;if(o.kind==="random"&&g.kind==="random"){cur().items[i]=o;return} /* keep the Shuffle tile's own object: it holds the pick being shown (and its fold-away timer) */if(o.art&&o.art.madeFromIcon&&o.art.front&&g.art&&!g.art.front){g.art.front=o.art.front;g.art.madeFromIcon=true}slots[i].g=g});renderTabs();updateInfo();bootMark("kept-shelf")}
+  else if(artSwap){let selNew=false;cur().items.forEach((g,i)=>{const s=slots[i],o=s.g;if(o.kind==="random"&&g.kind==="random"){cur().items[i]=o;return}const a=artOf(g),b=artOf(o);if(o.art&&o.art.madeFromIcon&&o.art.front&&g.art&&!g.art.front){g.art.front=o.art.front;g.art.madeFromIcon=true}s.g=g;if(!s.el)return;
+      if(a[1]!==b[1])(ANDROID?spineSwap:spineOn)(s,ANDROID?thumb(g.art.spine,bh*OS):g.art.spine);
+      if(a[2]!==b[2]&&s.back){s.back.innerHTML="";s.backDrawn=false;if(i===sel)ensureBack(true)}
+      if(a[0]!==b[0]){coverQ=coverQ.filter(q=>q.s!==s);if(ANDROID)artSwapQueue(s);else setFront(s,g,g.art.front);if(i===sel)selNew=true}});
+    renderTabs();updateInfo();if(selNew){updateBg();landSel()}bootMark("art-swapped")}
   else{flipped=false;spin=0;spinT=0;cancelAnimationFrame(spinRaf);spinRaf=0;build()}preloadModel();iconCovers();raShelfLoad();tuneTo(cur());ambient(true);loadHistory();
   if(qm.open)qsSoft(); // the start-up background rescan landed under an open quick menu: its game card and rows follow (and a theme preview comes back)
 }
@@ -4482,8 +5102,10 @@ async function refresh(keepPlace,lib){
 function applyEffects(){
   // effects follow the Performance level: High = everything on (reflections, glow, full-resolution Inspect) on any
   // screen; Balanced = on up to 1920x1200, off above (where they cost the most); Low = off
-  const big=(screen.width*screen.height)>(1920*1200),lvl=window.Perf?Perf.get().level:"high";
-  fxOn=lvl==="high"?true:lvl==="balanced"?!big:false;
+  /* (beta.12) Balanced keeps them on any screen too: they used to go above 1920x1200, so a 1440p or 4K TV on integrated
+     graphics lost the reflections without anyone choosing it (Low still turns them off) */
+  const lvl=window.Perf?Perf.get().level:"high";
+  fxOn=lvl==="high"||lvl==="balanced";
   document.body.classList.toggle("fx",fxOn);
   if(cur()){measure();layout(true)}
 }
@@ -4495,14 +5117,19 @@ const uiNow=()=>(cfgInfo&&cfgInfo.config.ui)||{};
 let safeScale=1;
 function applySafeArea(p){p=+p;if(!(p>=90&&p<=100))p=100;const s=Math.round(p)/100;if(s===safeScale)return;safeScale=s;
   const r=document.documentElement.style;r.setProperty("--safe",String(s));r.setProperty("--safe-inv",(1/s).toFixed(5));document.body.classList.toggle("safe-area",s<1)}
-function applyReduceMotion(on){on=!!on;if(on===reduceMotion&&document.body.classList.contains("reduce-motion")===on)return;reduceMotion=on;document.body.classList.toggle("reduce-motion",on);if(window.ThemeFx&&ThemeFx.refresh)ThemeFx.refresh()}
+function applyReduceMotion(v){rmPref=v===true?true:v==="system"?"system":false;const on=rmPref===true||(rmPref==="system"&&reducedMQ.matches);
+  if(on===reduceMotion&&document.body.classList.contains("reduce-motion")===on)return;reduceMotion=on;document.body.classList.toggle("reduce-motion",on);document.body.classList.toggle("bss-reduce",on);if(window.ThemeFx&&ThemeFx.refresh)ThemeFx.refresh()}
+reducedMQ.addEventListener("change",()=>{if(rmPref==="system")applyReduceMotion("system")}); /* (Follow Windows: turned on or off there while (T)rustyShelf runs) */
+setTimeout(()=>{try{api.log&&api.log(`motion: the system's animation effects ${reducedMQ.matches?"off (reduce)":"on"} · Reduce motion ${rmPref==="system"?"Follow the system":rmPref?"On":"Off"} · ${reduceMotion?"toned down":"full effects"}`)}catch{}},4000); /* (once, for reports: "the shelf doesn't slide") */
 // Confirm button: "a" (Xbox / PlayStation style: bottom button confirms) or "b" (Nintendo style: the right button
 // confirms). Swapped once, where the controller is read (padView), so every screen (shelf, Details, Inspect, reader,
 // museum, Sort, quick menu, Settings) gets it; the prompts swap with it (glyph / btnWord). window.BS_PAD tells others.
 // Confirm button: "a" = the bottom button, "b" = the right one, "auto" = as the controller in hand expects (the right
 // one, A, on a Nintendo pad; the bottom one on Xbox / PlayStation)
 let confirmPref="auto";
-function applyConfirm(v){confirmPref=v||"auto";const sw=confirmPref==="b"||(confirmPref==="auto"&&glyphStyle()==="nintendo");if(sw===PADMAP.swap)return;PADMAP.swap=sw;window.BS_PAD={confirm:sw?1:0,back:sw?0:1};
+// (beta.11) "Match my controller" follows the pad in your hands, not the button pictures: choosing Xbox pictures on a Switch
+// pad used to swap its A to Back the moment it saved, so the next A press left the page
+function applyConfirm(v){confirmPref=v||"auto";const sw=confirmPref==="b"||(confirmPref==="auto"&&padStyle==="nintendo");if(sw===PADMAP.swap)return;PADMAP.swap=sw;window.BS_PAD={confirm:sw?1:0,back:sw?0:1};
   {const a=prevBtn[0];prevBtn[0]=prevBtn[1];prevBtn[1]=a} // the remembered up/down states follow the buttons, so nothing fires from the swap itself
   renderHints.sig="";renderHints();if(mode==="inspect")renderIspHints();if(mode==="museum")renderMusHints();updateSkipText();sendShelfInfo()}
 const padView={buttons:[],axes:[],id:"",index:0,mapping:"",connected:true,vibrationActuator:null}; // reused every frame: no allocation
@@ -4513,7 +5140,7 @@ function viewOf(gp){if(!PADMAP.swap||!gp)return gp;const b=padView.buttons,src=g
 let sinkId="";
 function sinkFor(){return sinkId==="default"?"":sinkId}
 function applySinkTo(el){try{if(!el||typeof el.setSinkId!=="function")return;const want=sinkFor();if((el.sinkId||"")===want)return;el.setSinkId(want).catch(()=>{if(want)el.setSinkId("").catch(()=>{})})}catch{}}
-function applyAudioOut(id){id=typeof id==="string"?id:"";if(id===sinkId)return;sinkId=id;window.BS_SINK=sinkFor();if(window.Sound&&Sound.setSink)Sound.setSink(sinkFor());applySinkTo($("bootVideo"))}
+function applyAudioOut(id){id=typeof id==="string"?id:"";if(id===sinkId)return;sinkId=id;window.BS_SINK=sinkFor();if(window.Sound&&Sound.setSink)Sound.setSink(sinkFor());applySinkTo($("bootVideo"));applySinkTo($("dVideo"));if(BOX.a)applySinkTo(BOX.a)} /* (beta.12: Details' trailer and its sound on the chosen output too) */
 async function audioOutputs(){let list=[];try{list=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="audiooutput"&&d.deviceId&&d.deviceId!=="communications")}catch{}
   let n=0;const out=[{id:"default",label:"Default"}];list.forEach(d=>{if(d.deviceId==="default"||out.some(o=>o.id===d.deviceId))return;out.push({id:d.deviceId,label:d.label||("Audio output "+(++n))})});return out}
 /* Dim the screen after a quiet spell (ui.dimMinutes; 0 = never): a black veil fades over everything. Not while a game,
@@ -4552,7 +5179,7 @@ function dimPad(gp,t){let act=false;const bs=gp.buttons;for(let i=0;i<bs.length;
 // Settings → applies one or more ui keys at once (the whole set at start-up)
 function applyUi_(u){
   if("safeArea" in u)applySafeArea(u.safeArea);
-  if("reduceMotion" in u)applyReduceMotion(u.reduceMotion===true);
+  if("reduceMotion" in u)applyReduceMotion(u.reduceMotion);
   // (beta.11) the light that sweeps over a box when it lands: on (default), less (only once you stay on a box a moment), off
   if("boxShine" in u){const v=u.boxShine==="off"||u.boxShine==="less"?u.boxShine:"on";document.body.classList.toggle("shine-off",v==="off");document.body.classList.toggle("shine-less",v==="less")}
   if("clock" in u||"clock24" in u)clock();
@@ -4583,7 +5210,15 @@ async function setHidden(id,on){if(!cfgInfo||id==null)return false;id=String(id)
   // an open Settings screen would swap the object it is editing)
   if(lastLib){if(mode==="browse"||mode==="details")await refresh(true,lastLib);else pendingLib=lastLib}
   return true}
-function hideGame(g){if(!isHideable(g))return;const id=String(g.id),title=g.title;closeDetails(true);play_("back");rumble(0,.25,60);
+/* (beta.14) Kid mode (Settings → System → Kid mode): only the shelves ticked there show; hiding, renaming, box art, Exit and
+   Settings need the PIN (Settings asks for it itself). ui.kid = { on, pin (a hash), hidden: [shelf ids] } */
+const kidOn=()=>{const k=cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.kid;return !!(k&&k.on&&k.pin)};
+function kidBlock(){if(!kidOn())return false;play_("error");toast("Kid mode is on: a grown-up can change this in Settings");return true}
+function kidShelves(list){const on=kidOn();document.body.classList.toggle("kid-on",on);if(!on)return list;
+  const hid=new Set(((cfgInfo.config.ui.kid.hidden)||[]).map(String));if(!hid.size)return list;
+  const okG=g=>{const s=allShelves[g._shelf];return !s||!hid.has(String(s.id))};
+  return list.filter(s=>{if(!s||hid.has(String(s.id)))return false;if(s.kind!=="home")return true;const its=(s.items||[]).filter(okG);s.items=its;s.games=its;return its.length>0})}
+function hideGame(g){if(!isHideable(g)||kidBlock())return;const id=String(g.id),title=g.title;closeDetails(true);play_("back");rumble(0,.25,60);
   setHidden(id,true).then(()=>{const fn=()=>{if(undoHide!==fn)return;toastEnd();setHidden(id,false).then(()=>{toast(`${title} is back on the shelf`);play_("toast")})};
     // (beta.10) through the toast queue: it waits for nothing (your own action), and a toast from the background waits for it
     const pad=showPad(),el=$("toast");toastShow({msg:`Hidden: ${title}  `,kind:"undo"});undoHide=fn;const b=document.createElement("button");b.type="button";b.className="t-undo";b.innerHTML=pad?`${glyph("sq")}<span>Undo</span>`:`<span class="g">U</span><span>Undo</span>`;b.addEventListener("click",e=>{e.stopPropagation();fn()});el.append(b);
@@ -4591,7 +5226,7 @@ function hideGame(g){if(!isHideable(g))return;const id=String(g.id),title=g.titl
 // a game's own emulator build (Details → Emulator): chosen in main (a native picker, like Settings' paths), stored in
 // cfg.games by game id; launching uses it instead of the shelf's emulator
 const gameEmu=g=>{const o=g&&cfgInfo&&cfgInfo.config.games&&cfgInfo.config.games[g.id];return o&&o.emulator||""};
-const emuLabel=p=>window.BSEmuName?BSEmuName.label(p):(String(p).split(/[\\/]/).filter(Boolean).slice(-2)[0]||p); // ("Lichii · K code AI": the emulator and its build, shared/emuname.js)
+  const emuLabel=p=>window.BSEmuName?BSEmuName.label(p):(p=>{const parts=String(p).split(/[\\/]/).filter(Boolean);return parts.length>1?parts[parts.length-2]:String(parts[0]||p).replace(/\s*\([A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+\)\s*$/,"")||p})(p); /* ("Lichii · K code AI": the emulator and its build, shared/emuname.js; beta.12, Android: an app's package name dropped) */
 async function chooseGameEmu(g){if(!g||g.kind!=="rom"||!api.gameEmulator)return;try{const r=await api.gameEmulator(g.id);if(r&&r.games&&cfgInfo)cfgInfo.config.games=r.games;if(r&&r.ok){play_("toast");const own=gameEmu(g);toast(own?`${g.title} now runs in ${emuLabel(own)}`:`${g.title} runs in the shelf's emulator again`)}if(mode==="details"&&curGame()===g)fillDetails()}catch(e){toast(String(e&&e.message||e))}}
 (function(){const c=$("dActEnd");if(!c||$("dGameEmu"))return;const b=document.createElement("button");b.className="btn";b.type="button";b.id="dGameEmu";b.textContent="Emulator";b.title="Run this game in a different emulator build than the rest of its shelf";b.addEventListener("click",()=>chooseGameEmu(curGame()));c.before(b)})();
 // the Details panel's "Box art" button (1.67): opens Settings → Art & manuals straight at this game's mix (front, back,
@@ -4646,7 +5281,242 @@ function paintArtMatchBtn(g){const b=$("dArtMatch");if(!b)return;b.hidden=!artMa
   b.addEventListener("click",()=>{const g=curGame();if(!artMatchOk(g))return;const n=gameArtName(g);play_("panel");Setup.open({page:"artmatch",id:g.id,title:g.title,term:n||g.title,current:n})});
   c.before(b)})();
 // (beta.7) Details → Collections: this game on shelves of your own (a page in Settings: a switch per collection, or a new one)
-(function(){const c=$("dActEnd");if(!c||$("dCols"))return;const b=document.createElement("button");b.className="btn";b.type="button";b.id="dCols";b.textContent="Collections";b.title="Put this game on shelves of your own";b.addEventListener("click",()=>{const g=curGame();if(!g||!isGame(g)||!window.Setup)return;closeDetails(true);Setup.open({page:"collections",id:g.id,title:g.title})});c.before(b)})();
+(function(){const c=$("dActEnd");if(!c||$("dCols"))return;const b=document.createElement("button");b.className="btn";b.type="button";b.id="dCols";b.textContent="My shelves";b.title="Put this game on shelves of your own (Settings → Library → My shelves makes and names them)";b.addEventListener("click",()=>{const g=curGame();if(!g||!isGame(g)||!window.Setup)return;closeDetails(true);Setup.open({page:"collections",id:g.id,title:g.title})});c.before(b)})();
+// (beta.14, Windows / Linux) Details → ··· → Add to…: the quick menu's Add to… list (Favourites, My shelves, any console shelf)
+(function(){const c=$("dActEnd");if(!c||$("dAddTo")||ANDROID)return;const b=document.createElement("button");b.className="btn";b.type="button";b.id="dAddTo";b.hidden=true;b.textContent="Add to…";b.title="Put this game on another shelf too (it stays on its own), on one of My shelves or in Favourites";b.addEventListener("click",()=>addFromDetails());c.before(b)})();
+// (beta.14, Windows / Linux) Details → Change trailer: where this game's trailer comes from (a page in Settings: the trailers
+// found for it, a YouTube link of your own, or none; main/trailers.js). Shown by dvFill for a console game while previews are on
+(function(){const c=$("dActEnd");if(ANDROID||!c||$("dTrailerPick"))return;const b=document.createElement("button");b.className="btn";b.type="button";b.id="dTrailerPick";b.textContent="Change trailer";b.hidden=true;b.title="Pick this game's trailer: a gameplay clip, an official trailer, a YouTube link of your own, or none";
+  b.addEventListener("click",()=>{const g=curGame(),s=g&&shelfFor(g);if(!g||g.kind!=="rom"||!g.file||!s||!window.Setup||!api.trailerChoices)return;closeDetails(true);play_("panel");Setup.open({page:"trailer",systemId:s.id,file:g.file,title:g.fileTitle||g.title,name:g.title,youtube:(g.info&&g.info.video)||null})});c.before(b)})();
+
+/* ---------- (beta.14, Windows / Linux) Details: a solid panel beside the case, in tabs (the approved mockup) ----------
+   The shelf fades away behind the game's own art (tinted with its console's shelf colour); the chosen 3D case stays where
+   it was and turns a little toward the panel, which is solid (nothing behind it shows through). The header: "<console> ›
+   Details", the title, one line of facts, the chips (Status, which steps on when pressed; the rating; achievements; the
+   age rating), then Play, ♡ and ··· (More: every other action, as a row of pills). Tabs in Settings' pill style (LB / RB,
+   Q / E, a click or a tap): Overview (the trailer's box, the description, an achievements card; the facts as a list),
+   Achievements, Media (screenshots, the box art) and Your copy (the file, its emulator, Set up for me, the manual, the box
+   art, rename, My shelves, hide, the launch command). The panel's own elements (their ids) are moved into place, so
+   fillDetails, the previews and every button work as before. The Thor keeps its own Details. */
+const DV_SECS=[["overview","Overview"],["ach","Achievements"],["media","Media"],["copy","Your copy"]];
+const DV_STATUS=[["notstarted","Not started"],["playing","Playing"],["finished","Finished"],["abandoned","Abandoned"]];
+const DV_ICO={heart:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',
+  trophy:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M10.5 14h3v3h-3zM8.5 20h7"/></svg>'};
+const dv={secs:{},nav:null,cur:"overview",back:null,poster:null,obj:{},crow:{},gid:"",fg:"",achF:"all",es:new Map(),st:null,achChip:null};
+const dvMk=(tag,cls,html)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e};
+const statusOf=g=>{const o=g&&cfgInfo&&cfgInfo.config.games&&cfgInfo.config.games[g.id];return o&&o.status||""};
+const dvUrl=u=>`url("${String(u).replace(/"/g,"%22")}")`;
+// a picture is decoded first, then shown (never a half-drawn one), and only if it's still the one wanted
+function dvPic(u,put){if(!u){put("");return}const im=new Image();im.decoding="async";im.src=u;(im.decode?im.decode():Promise.resolve()).then(()=>put(u),()=>{})}
+function dvBuild(){
+  const d=$("details");if(!DV2||!d||d.classList.contains("dv2"))return;
+  d.classList.add("dv2");app.classList.add("dv2");
+  // behind the case: the game's art with the shelf's tint (the other cases fade out); under it, Inspect for the mouse
+  const bk=dvMk("div","dv-back",'<img alt="" decoding="async"><i></i>');bk.id="dvBack";bk.setAttribute("aria-hidden","true");$("scene").before(bk);
+  const cap=dvMk("button","dv-cap",'<span class="dv-capg" id="dvCapG"></span><span>Inspect the case</span>');cap.type="button";cap.id="dvCap";cap.addEventListener("click",()=>{if(mode==="details")openInspect()});$("scene").after(cap);
+  const hero=d.querySelector(".d-hero"),acts=d.querySelector(".d-actions"),menu=$("dMenu");hero.classList.add("dv-head");
+  // the header: one line of facts under the title; the Status chip (pressed, it steps on to the next one); the achievements chip
+  const facts=dvMk("div","dv-facts");facts.id="dvFacts";$("dChips").before(facts);
+  const st=dvMk("button","chipx dv-stat","<span></span>");st.type="button";st.id="dvStatus";st.addEventListener("click",()=>dvCycleStatus(curGame()));dv.st=st;
+  const ac=dvMk("span","chipx dv-achc",DV_ICO.trophy+"<span></span>");ac.hidden=true;dv.achChip=ac;
+  // the buttons: Play, then ♡ and ··· (round); Read the manual, Inspect the case and a PC game's Box art go into More, in
+  // the mockup's order (the rest after them)
+  const fav=dvMk("button","btn d-ico dv-round dv-fav",DV_ICO.heart);fav.type="button";fav.id="dFav";fav.setAttribute("aria-pressed","false");
+  fav.addEventListener("click",()=>{Promise.resolve(toggleFav()).then(dvFavPaint,dvFavPaint)});
+  const mb=$("dMoreBtn");mb.classList.add("dv-round");mb.setAttribute("aria-label","More");mb.title="More: the manual, the case, the emulator, box art, rename, My shelves, hide";mb.before(fav);
+  {const ae=$("dActEnd");if(ae)["dManual","dInspect","dGameEmu","dBoxArt","dBoxArtPc","dRename","dAddTo","dCols","dHide","dChooseManual","dEmu","dTrailerPick"].forEach(id=>{const b=$(id);if(b)ae.before(b)})}
+  hero.append(acts,menu);
+  const tr=$("dTrailer");tr.innerHTML='<span class="dv-vfull"><span class="dv-trg" id="dvTrG"></span><span id="dvTrL">Pause</span><span class="dv-tr2" id="dvTr2"></span></span>'; /* (beta.14: dvTr2, the volume and full-screen keys beside it) */tr.setAttribute("aria-label","Pause the trailer");tr.title="Pause (Y: full screen)"; /* (beta.12: A pauses / plays it here; Y is full screen) */
+  const vid=dvMk("div","dv-vid");vid.id="dvVid";const none=dvMk("span","dv-none");none.id="dvNone";vid.append($("dMedia"),none,tr,dvSndBuild());boxSync(); /* (beta.12: the speaker and volume bar; the box's sound follows its picture) */
+  // the tabs: a click (or a tap) shows one; the controller has the bumpers, the keyboard Q / E (their glyphs click too)
+  const nav=dvMk("div","dv-nav");nav.id="dvNav";const navT=dvMk("div","dv-navt");navT.setAttribute("role","tablist");navT.setAttribute("aria-label","Details sections");nav.append(navT);dv.nav=nav;
+  const bump=(cls,dir)=>{const b=dvMk("span","dv-bump "+cls);b.setAttribute("aria-hidden","true");b.addEventListener("click",()=>{setInput("pointer");dvJump(dir)});return b};
+  navT.append(bump("dv-lb",-1));
+  const sec=k=>{const s=dvMk("section","dv-sec");s.dataset.s=k;s.setAttribute("role","tabpanel");dv.secs[k]=s;
+    const t=dvMk("div","dv-t");t.setAttribute("role","tab");t.dataset.s=k;t.textContent=DV_SECS.find(x=>x[0]===k)[1];t.addEventListener("click",()=>{setInput("pointer");if(dv.cur!==k)play_("tick",{dir:1});dvGo(k)});navT.append(t);return s};
+  const col=()=>dvMk("div","dv-col");
+  // Overview: the trailer's box, the description (three lines, More / Less) and an achievements card; the facts beside them
+  const ov=sec("overview"),oL=col(),oR=col();
+  const am=dvMk("button","dv-achsum",'<span class="dv-ash"><b>Achievements</b><span></span></span><span class="dv-bar"><i></i></span><small></small>');am.type="button";am.id="dvAchSum";am.hidden=true;
+  am.addEventListener("click",()=>{if(mode!=="details")return;play_("tick",{dir:1});dvGo("ach")});
+  oL.append(vid,$("dDesc"),$("dMore"),am);oR.append($("dGrid"));ov.append(oL,oR);
+  // Achievements: the list (All / Unlocked / Locked) beside the summary (the ring, See all) and where they unlock
+  const ach=sec("ach"),aL=col(),aR=col();aL.id="dvAchL";
+  const flt=dvMk("div","dv-pills");flt.id="dvAchF";
+  [["all","All"],["got","Unlocked"],["locked","Locked"]].forEach(([k,l])=>{const b=dvMk("button","dv-pill");b.type="button";b.dataset.f=k;b.textContent=l;b.addEventListener("click",()=>{if(dv.achF===k)return;dv.achF=k;play_("tick",{dir:1});dvAchList(curGame())});flt.append(b)});
+  const list=dvMk("div","dv-alist");list.id="dvAchList";aL.append(flt,list);
+  const kv=dvMk("div","dv-kvs");kv.id="dvAchKv";
+  const off=dvMk("p","dv-how");off.id="dvAchOff";off.textContent="Not connected. Sign in to RetroAchievements in Settings · Accounts & services, and this game's achievements show here.";
+  aR.append($("dAch"),kv,off);ach.append(aL,aR);
+  // Media: the screenshots, then the box art as it is on file (Change in Art Studio)
+  const media=sec("media"),sh=dvMk("div","dv-sh");sh.id="dvShotsH";sh.textContent="Screenshots";
+  const tray=dvMk("div","dv-tray");tray.id="dvTray";
+  [["front","Front"],["back","Back"],["spine","Spine"],["disc","Disc"],["manual","Manual"]].forEach(([k,l])=>{const o=dvMk("div","dv-obj",`<div class="dv-art"><i class="dv-${k}"></i></div><b></b><small></small>`);o.dataset.o=k;o.querySelector("b").textContent=l;tray.append(o);dv.obj[k]=o});
+  const chg=dvMk("button","dv-btn");chg.type="button";chg.id="dvArtBtn";chg.textContent="Change in Art Studio";chg.addEventListener("click",()=>dvPress("dBoxArt"));tray.append(chg);
+  const artH=dvMk("div","dv-sh");artH.textContent="Box art";const artBox=dvMk("div","dv-artbox");artBox.id="dvArtBox";artBox.append(artH,tray);
+  /* (beta.14) a game short of screenshots, IGDB not connected: one quiet line to its Settings page */
+  const igq=dvMk("button","dv-quiet");igq.type="button";igq.id="dvIgdb";igq.hidden=true;igq.textContent="More screenshots: connect IGDB (free)";
+  igq.addEventListener("click",()=>{if(mode!=="details"||!window.Setup)return;closeDetails(true);play_("panel");Setup.open({page:"igdb"})});
+  media.append(sh,$("dShots"),igq,artBox);
+  // Your copy: what's on file (each with its button), then rename, My shelves, hide and the launch command
+  const copy=sec("copy"),cL=col(),cR=col(),rows=dvMk("div","dv-kvs");rows.id="dvCopyRows";
+  const row=(k,label,btn,act)=>{const r=dvMk("div","dv-kv",'<span class="k"></span><span class="v"><span class="t"></span></span>');r.dataset.k=k;r.querySelector(".k").textContent=label;
+    if(btn){const b=dvMk("button","dv-mini");b.type="button";b.id="dvC-"+k;b.textContent=btn;b.addEventListener("click",act);r.lastChild.append(b)}rows.append(r);dv.crow[k]=r};
+  row("file","File");row("size","Size");row("ver","Version");
+  row("emu","Emulator","Change",()=>dvPress("dGameEmu"));
+  row("setup","Set up for me","Set up",()=>{const g=curGame(),s=g&&shelfFor(g);if(!s||!window.Setup||mode!=="details")return;closeDetails(true);play_("panel");Setup.open({page:s.id})});
+  row("man","Manual","Open",()=>dvPress(hasManual(curGame())?"dManual":"dChooseManual"));
+  row("art","Box art","Change",()=>dvPress("dBoxArt"));
+  dv.crow.setup.hidden=true;cL.append(rows,$("dHow"));
+  [["dvRen","Rename on the shelf","dRename"],["dvAdd","Add to another shelf…","dAddTo"],["dvCol","Add to one of My shelves","dCols"],["dvHide","Hide from the shelf","dHide"]].forEach(([id,l,t])=>{const b=dvMk("button","dv-act");b.type="button";b.id=id;b.textContent=l;b.dataset.for=t;b.addEventListener("click",()=>dvPress(t));cR.append(b)});
+  cR.append(d.querySelector(".d-adv"));copy.append(cL,cR);
+  navT.append(bump("dv-rb",1));
+  const foot=dvMk("div","dv-foot");foot.setAttribute("aria-hidden","true"); /* (the panel fades out under the hint bar) */
+  hero.after(nav);nav.after(ov,ach,media,copy);d.after(foot);dvShow("overview");
+  // the trailer's box out of sight (another tab, or scrolled away) pauses its video; back in sight it plays on
+  if(window.IntersectionObserver)new IntersectionObserver(es=>{const v=$("dVideo");if(!v.getAttribute("src")||mode!=="details"||PV.held)return;for(const e of es){if(e.isIntersecting){if(v.paused)v.play().catch(()=>{})}else if(!v.paused)v.pause()}},{root:d,threshold:.2}).observe($("dMedia"));
+  // a clip that comes in while another tab is showing waits there (the box's coming into sight starts it)
+  $("dVideo").addEventListener("play",()=>{if(mode==="details"&&dv.cur!=="overview")$("dVideo").pause()});
+}
+// a screenshot picked: it becomes the trailer box's picture (under the video, if one is playing)
+function dvShot(u){const pu=u?thumb(u,512):"";if(!pu||dv.poster===pu)return;dv.poster=pu;$("dvVid").classList.remove("dv-empty");dvPic(pu,x=>{if(dv.poster===x)$("dMediaIn").style.backgroundImage=dvUrl(x)})}
+function dvList(){return DV_SECS.map(x=>dv.secs[x[0]]).filter(s=>s&&!s.hidden)}
+function dvNavH(){return dv.nav?dv.nav.offsetHeight:0}
+// the lowest a row may sit: above the hint bar where that bar lies over the page
+function dvClearBottom(pr){const h=$("hints");if(!h||h.hidden)return pr.bottom;const r=h.getBoundingClientRect();return r.height&&r.top<pr.bottom&&r.right>pr.left?Math.min(pr.bottom,r.top-10):pr.bottom}
+// one of the panel's own buttons, pressed for a row or a pill that stands for it (only while it's offered)
+function dvPress(id){const b=$(id);if(b&&!b.hidden&&mode==="details")b.click()}
+// a tab shown: the others hidden, the bar marks it, and what it holds is filled in (only once it's on screen)
+function dvShow(k){if(!dv.secs[k]||!dv.nav)return;dv.cur=k;
+  for(const [x] of DV_SECS){const p=dv.secs[x];if(p)p.classList.toggle("on",x===k)}
+  dv.nav.querySelectorAll(".dv-t").forEach(t=>{const on=t.dataset.s===k;t.classList.toggle("cur",on);t.setAttribute("aria-selected",String(on))});
+  const g=curGame();if(!g||mode!=="details")return;
+  {const n=dv.nav.firstChild,t=n.querySelector(".dv-t.cur");if(t&&n.scrollWidth>n.clientWidth+1){const a=n.getBoundingClientRect(),b=t.getBoundingClientRect();n.scrollLeft+=b.left-a.left-(a.width-b.width)/2}} /* (a narrow panel: the tab you're on scrolled into its bar) */
+  if(k==="overview"){const dd=$("dDesc"),m=$("dMore");if(dd.classList.contains("clamp"))requestAnimationFrame(()=>{if(dv.cur==="overview")m.hidden=!dd.textContent||dd.scrollHeight<=dd.clientHeight+4})} /* (measured where it shows: on another tab it had no height) */
+  else if(k==="ach")dvAchList(g);else if(k==="media")dvArt(g);else if(k==="copy")dvSetup(g)}
+// a tab picked (a click, LB / RB, Q / E): the panel keeps its place unless it was scrolled past the tabs (then the tabs
+// come to the top); the controller stays where it was when that's still there (the header), else it lands on the tab's
+// first item (Play when it has none)
+function dvGo(k){const d=$("details"),s=dv.secs[k];if(!s||s.hidden||mode!=="details")return;dMenuClose(true);dvShow(k);
+  const T=Math.max(0,s.offsetTop-dvNavH()-8);if(d.scrollTop>T){d._gT=null;d.scrollTo({top:T,behavior:"auto"})}
+  const f=d.querySelector(".pad-focus");if(!f||!padItems(d).includes(f))padSet(d,padItems(s)[0]||$("dPlay"))}
+function dvJump(dir){if(mode!=="details")return;const L=dvList();if(!L.length)return;let i=L.findIndex(s=>s.dataset.s===dv.cur);if(i<0)i=0;
+  const j=i+(dir>0?1:-1);if(j<0||j>=L.length)return;dvGo(L[j].dataset.s);play_("tick",{dir:dir>0?1:-1})}
+function dvCapGlyph(pad){const c=$("dvCapG"),t=$("dvTrG"),k=pad?"p":"k";if(dv.glyphs===k+glyphStyle())return;dv.glyphs=k+glyphStyle();
+  if(c)c.innerHTML=pad?glyph("R3"):'<span class="g">V</span>';if(t)t.innerHTML=pad?glyph("x"):'<span class="g">Enter</span>';
+  const t2=$("dvTr2");if(t2)t2.innerHTML=pad?`<i></i>${glyph("↔")}<span>Volume</span><i></i>${glyph("tri")}<span>Full screen</span>`:'<i></i><span class="g">← →</span><span>Volume</span>';
+  if(dv.nav){const b=dv.nav.querySelectorAll(".dv-bump");b[0].innerHTML=pad?glyph("L1"):'<span class="g">Q</span>';b[1].innerHTML=pad?glyph("R1"):'<span class="g">E</span>'}}
+function dvFavPaint(){const b=$("dFav"),g=curGame();if(!b)return;const ok=!!g&&isGame(g),on=ok&&isFav(g);b.hidden=!ok;b.classList.toggle("set",on);b.setAttribute("aria-pressed",String(on));
+  b.setAttribute("aria-label",on?"Remove from favorites":"Add to favorites");b.title=on?"In your favorites (H takes it out)":"Add to your favorites (H)"}
+// the Status chip: Not started (nothing set), Playing, Finished, Abandoned; pressed, it steps on to the next one
+function dvStatusPaint(g){const b=$("dvStatus");if(!b)return;const e=DV_STATUS.find(x=>x[0]===statusOf(g))||DV_STATUS[0];b.dataset.v=e[0];b.firstChild.textContent=e[1];
+  b.setAttribute("aria-label",`Status: ${e[1]}. Press for the next one`);b.title=`Status: ${e[1]} (press for the next one)`}
+function dvCycleStatus(g){if(!g||!isGame(g)||mode!=="details")return;const i=Math.max(0,DV_STATUS.findIndex(x=>x[0]===(statusOf(g)||"notstarted"))),nx=DV_STATUS[(i+1)%DV_STATUS.length][0];dvSetStatus(g,nx==="notstarted"?"":nx)}
+// Status, saved per game in the settings (main: game:status); "" clears it (Not started)
+async function dvSetStatus(g,v){if(!g||!isGame(g)||!api.gameStatus)return;v=v||"";const c=cfgInfo&&cfgInfo.config;
+  if(c){c.games=Object.assign({},c.games);const o=Object.assign({},c.games[g.id]);if(v)o.status=v;else delete o.status;if(Object.keys(o).length)c.games[g.id]=o;else delete c.games[g.id]}
+  dvStatusPaint(g);play_("tick",{dir:1});
+  try{const r=await api.gameStatus(g.id,v);if(r&&r.games&&cfgInfo)cfgInfo.config.games=r.games}catch(e){toast(String(e&&e.message||e))}
+  if(mode==="details"&&curGame()===g)dvStatusPaint(g);
+  autoStatusChanged()} /* (beta.14) the Playing / Finished shelves follow */
+// "3 days ago", from a time in ms
+const dvAgo=t=>{const d=Math.floor((Date.now()-t)/864e5);return d<1?"today":d<2?"yesterday":d<14?d+" days ago":d<61?Math.round(d/7)+" weeks ago":d<730?Math.round(d/30.4)+" months ago":Math.round(d/365)+" years ago"};
+// Media: the box, spine, disc and manual as they are on file (decoded first, only while Media shows)
+function dvArt(g){if(!g||g.kind!=="rom")return;const a=g.art||{},s=shelfFor(g),st=stOf(g),man=Array.isArray(a.manual)?a.manual:[],same=dv.gid===String(g.id);dv.gid=String(g.id);
+  const no="No scan yet",O={front:[!!a.front,a.front?"On file":no,frontUrl(g)],back:[!!a.back,a.back?"On file":no,a.back],spine:[!!a.spine,a.spine?"On file":no,a.spine],
+    disc:[!!a.disc,a.disc?"On file":no,a.disc],manual:[man.length>0,man.length?`${man.length} pages`:g.manualMiss?"None found online":"Not yet",man[0]]};
+  for(const k of Object.keys(O)){const [ok,txt,u]=O[k],o=dv.obj[k],pic=o.querySelector(".dv-art i"),sm=o.querySelector("small");
+    o.classList.toggle("miss",!ok);sm.textContent=txt;sm.classList.toggle("ok",ok);if(k==="disc")o.querySelector("b").textContent=s?mediaWord(s.id):"Disc";
+    if(k==="spine"){const sb=st.spineBand||{};pic.style.setProperty("--sb",sb.bg||"#2c2c35");pic.style.setProperty("--sf",sb.fg||"#c3c3cf");pic.textContent=a.spine?"":g.title}
+    const want=typeof u==="string"&&u?thumb(u,k==="spine"||k==="disc"?160:220):"";if(!same)pic.style.backgroundImage="";pic.dataset.want=want;
+    dvPic(want,x=>{if(pic.dataset.want===x)pic.style.backgroundImage=x?dvUrl(x):""})}
+  const ba=$("dBoxArt");$("dvArtBtn").hidden=!ba||ba.hidden}
+// Your copy: the file, its size and version, the emulator, the manual and the box art, each with the button that changes it
+function dvCopy(g){const R=dv.crow,a=g.art||{},s=shelfFor(g)||{},man=Array.isArray(a.manual)?a.manual:[];
+  const set=(k,v,ok)=>{const r=R[k];r.hidden=!v;const t=r.querySelector(".t");t.textContent=v||"";t.classList.toggle("ok",!!ok)};
+  const btn=(k,show,label)=>{const b=$("dvC-"+k);if(!b)return;b.hidden=!show;if(label)b.textContent=label};
+  const fn=String(g.file||"").split(/[\\/]/).pop();set("file",fn);
+  set("size",[fmtSize(g.sizeBytes),g.discs&&g.discs.length>1?g.discs.length+" discs":""].filter(Boolean).join(" · "));
+  const rev=(fn.match(/\((Rev[ ._-]?[\w.]+|v\d[\w.]*)\)/i)||[])[1]||"";set("ver",[g.region,rev.replace(/^rev[ ._-]?/i,"Rev ")].filter(Boolean).join(" · "));
+  const own=gameEmu(g),ge=$("dGameEmu");set("emu",own?emuLabel(own):`${s.emulatorName||"Emulator"}, the shelf's`);btn("emu",!!ge&&!ge.hidden);
+  const cm=$("dChooseManual");set("man",man.length?`${man.length} pages`:g.manualMiss?"None found online":"Not found yet",man.length>0);btn("man",man.length>0||(!!cm&&!cm.hidden),man.length?"Open":"Find");
+  const parts=[a.front&&"front",a.back&&"back",a.spine&&"spine",a.disc&&lcWord(s.id?mediaWord(s.id):"Disc")].filter(Boolean),w=parts.length>1?parts.slice(0,-1).join(", ")+" and "+parts[parts.length-1]:parts[0]||"";
+  set("art",w?w[0].toUpperCase()+w.slice(1):"No scan yet",parts.length===4);const ba=$("dBoxArt");btn("art",!!ba&&!ba.hidden);
+  ["dvRen","dvAdd","dvCol","dvHide"].forEach(id=>{const b=$(id),t=b&&$(b.dataset.for);if(b)b.hidden=!t||t.hidden})} /* (beta.14: dvAdd shows where Add to… does, dvCol where it doesn't: Android, Kid mode) */
+// Set up for me: what Settings → the console's page knows (asked once a game, when Your copy shows)
+function dvSetup(g){const r=dv.crow.setup;if(!r)return;const s=g&&g.kind==="rom"?shelfFor(g):null;if(!s||!s.emulator||!api.emuSetupStatus){r.hidden=true;return}
+  const put=st=>{if(curGame()!==g||mode!=="details")return;const ok=!!(st&&st.supported);r.hidden=!ok;if(!ok)return;const done=!!st.done,t=r.querySelector(".t");
+    t.textContent=done?"✓ Done":"Not yet";t.classList.toggle("ok",done);$("dvC-setup").textContent=done?"Change":"Set up"};
+  if(dv.es.has(s.id)){put(dv.es.get(s.id));return}r.hidden=true;dv.es.set(s.id,null);
+  Promise.resolve(api.emuSetupStatus(s.id)).then(st=>{dv.es.set(s.id,st||{});put(st)}).catch(()=>dv.es.delete(s.id))}
+// achievements, once they're in (raDetails): the chip, Overview's card, the tab's summary and (while it shows) its list
+function dvAchP(g){if(g&&g.kind==="steam"&&isPcAch(g)){const p=PCA.get(g.id);return p&&p.total?p:null} /* ((T)rustyShelf) a Steam game's own achievements */const s=g&&shelfFor(g);if(!g||g.kind!=="rom"||!raHas(s))return null;const p=RA.game.get(s.id+"|"+g.title);return p&&p.total?p:null}
+const dvWhen=d=>{const t=new Date(String(d).replace(" ","T")).getTime();return isNaN(t)?achDate(d):dvAgo(t)};
+function dvAchPaint(g){if(!DV2||!dv.nav||!g||curGame()!==g)return;const s=shelfFor(g),p=dvAchP(g),L=p&&Array.isArray(p.achievements)?p.achievements:[];
+  dv.achChip.hidden=!p;if(p)dv.achChip.lastChild.textContent=`${p.earned} of ${p.total}`;
+  const am=$("dvAchSum");am.hidden=!p;
+  if(p){am.querySelector(".dv-ash span").textContent=`${p.earned} of ${p.total} · ${achPts(p)}`;am.querySelector(".dv-bar i").style.transform=`scaleX(${Math.min(1,p.earned/p.total)})`;
+    const last=L.filter(a=>a.earned&&a.date).sort((a,b)=>String(b.date).localeCompare(String(a.date)))[0];
+    am.querySelector("small").textContent=[last?`Last: ${last.title}, ${dvWhen(last.date)}`:"None unlocked yet",`Unlocks in ${achSrc(s)}`].join(" · ")}
+  const kv=$("dvAchKv");kv.textContent="";
+  const add=(k,v,ok)=>{const r=dvMk("div","dv-kv",'<span class="k"></span><span class="v"><span class="t"></span></span>');r.querySelector(".k").textContent=k;const t=r.querySelector(".t");t.textContent=v;t.classList.toggle("ok",!!ok);kv.append(r)};
+  if(raHas(s)){add("Unlocks in",achSrc(s)+(!achLocal(s)&&RA.profile?", signed in":""),!achLocal(s)&&!!RA.profile);
+    const rare=L.filter(a=>a.earned&&a.rarity!=null).sort((a,b)=>a.rarity-b.rarity)[0];if(rare)add("Rarest you have",`${rare.title} · ${rare.rarity}%`);
+    if(p&&p.mastered)add("Set",String(p.mastered)[0].toUpperCase()+String(p.mastered).slice(1),true)}
+  kv.hidden=!kv.childElementCount;if(dv.cur==="ach")dvAchList(g)}
+// the tab's list: All, Unlocked or Locked (the first 60; See all opens the full list screen, as A on any of them does)
+function dvAchList(g){const L=$("dvAchList"),F=$("dvAchF"),box=$("dvAchL");if(!L||!g)return;const p=dvAchP(g),all=p&&Array.isArray(p.achievements)?p.achievements:[];
+  box.hidden=!all.length;if(!all.length){L.textContent="";L.dataset.k="";return}
+  F.querySelectorAll(".dv-pill").forEach(b=>{const on=b.dataset.f===dv.achF;b.classList.toggle("on",on);b.setAttribute("aria-pressed",String(on))});
+  const key=[g.id,dv.achF,p.earned,all.length].join("|");if(L.dataset.k===key)return;L.dataset.k=key;L.textContent="";
+  const shown=all.filter(a=>dv.achF==="all"||(dv.achF==="got"?a.earned:!a.earned)),MAX=60;
+  const pts=a=>{if(p.unit==="G")return `${a.points} G`;if(p.unit==="trophy"){const t=achType(a.type);return t?t[1]:"Trophy"}return a.points===1?"1 pt":`${a.points} pts`};
+  for(const a of shown.slice(0,MAX)){const b=dvMk("button","dv-arow"+(a.earned?" got":""));b.type="button";const im=dvMk("img");im.alt="";im.loading="lazy";im.decoding="async";im.src=achImg(a);
+    const tx=dvMk("span","dv-atx"),t=dvMk("b"),ds=dvMk("small"),r=dvMk("span","dv-ar");t.textContent=a.title;ds.textContent=a.desc||"";
+    r.textContent=`${pts(a)} · ${a.earned?(a.date?dvWhen(a.date):"unlocked"):"locked"}`;tx.append(t,ds);b.append(im,tx,r);b.title=a.desc||a.title;b.addEventListener("click",()=>openAchievements());L.append(b)}
+  if(shown.length>MAX){const m=dvMk("button","dv-btn");m.type="button";m.textContent=`See all ${shown.length}`;m.addEventListener("click",()=>openAchievements());L.append(m)}
+  if(!shown.length){const e=dvMk("p","dv-how");e.textContent=dv.achF==="got"?"None unlocked yet.":"Every one is unlocked.";L.append(e)}}
+function dvFill(g){const d=$("details");if(!d.classList.contains("dv2")||!g)return;const s=shelfFor(g)||{},i=g.info||{},rom=g.kind==="rom",game=rom||g.kind==="steam",gid=String(g.id!=null?g.id:g.title);
+  app.style.setProperty("--dv-tint",stOf(g).glow||"#9d8cff");
+  // the art behind the case, and the trailer box's poster: fan art first, then a screenshot, then the box's own art
+  const shots=rom&&i.shots||[],art=(rom&&i.bg)||(g.art&&g.art.hero)||shots[0]||frontUrl(g)||"",post=(rom&&i.bg)||shots[0]||(g.art&&g.art.hero)||""; /* (never the cover: the real case is right there) */
+  const bu=art?thumb(art,360):"";if(dv.back!==bu){dv.back=bu;dvPic(bu,u=>{if(dv.back!==u)return;const im=$("dvBack").firstChild;if(u)im.src=u;else im.removeAttribute("src")})}
+  const pu=post?thumb(post,512):"";if(dv.poster!==pu){dv.poster=pu;$("dMediaIn").style.backgroundImage="";dvPic(pu,u=>{if(dv.poster===u)$("dMediaIn").style.backgroundImage=u?dvUrl(u):""})}
+  $("dvVid").classList.toggle("dv-empty",!pu);$("dvNone").textContent=$("dTrailer").hidden?"No trailer or screenshots yet":"Trailer";$("dvVid").hidden=!game;
+  // the header: where you are, one line of facts (only the ones it has), the chips
+  $("dKicker").textContent=`${s.name||"(T)rustyShelf"}  ›  Details`;
+  const h=HIST[g.id]||{},ms=h.ms||(g.kind==="steam"&&g.minutes?g.minutes*60000:0),np=+i.players,pl=i.players?(np>1?`1–${np} players`:np===1?"1 player":`${i.players} players`):"";
+  {const F=game?[yearOf(g),i.dev,genreOf(g),rom?pl:"",ms?fmtPlay(ms)+" played":""].filter(Boolean):[],fe=$("dvFacts");fe.textContent="";
+    F.forEach((t,k)=>{if(k){const x=dvMk("i");x.textContent="·";x.setAttribute("aria-hidden","true");fe.append(x)}const e=dvMk("span");e.textContent=String(t);fe.append(e)});fe.hidden=!F.length}
+  if(game){const ch=$("dChips");ch.textContent="";const chip=(t,cls)=>{if(!t)return;const c=dvMk("span","chipx"+(cls?" "+cls:""));c.textContent=t;ch.append(c)};
+    ch.append(dv.st);if(g.kind==="steam")chip(PC_SRC[g.source]||"Steam");
+    chip([rom&&i.rating?`★ ${(+i.rating).toFixed(1)}`:"",i.metacritic?`Critics ${i.metacritic}`:""].filter(Boolean).join(" · "),"score");
+    if(rom)ch.append(dv.achChip);
+    const age=rom&&i.esrb?String(i.esrb).replace(/ - .*$/,"").trim():"";chip(age?(age.length<=4?"Rated "+age:age):"","esrb");
+    if(rom&&g.compat)chip(`Xenia: ${g.compat}`,/playable|gameplay/i.test(g.compat)?"score":"")} /* (other tiles keep fillDetails' own chips) */
+  // Overview's facts, Playnite-style: a row per fact the game has (a PC game keeps fillDetails' list)
+  if(rom){const grid=$("dGrid");grid.textContent="";
+    [["Developer",i.dev],["Publisher",i.pub&&i.pub!==i.dev?i.pub:""],["Released",i.release||i.year?fmtRelease(i.release,i.year):""],["Genre",i.genres?String(i.genres).replace(/;/g,", "):""],["Series",i.series],
+      ["Players",pl?pl+(i.coop==="true"?", co-op":""):""],["Region",g.region],["Last played",h.last?fmtDate(h.last/1000):""],["Time played",ms?fmtPlay(ms):""],["Launches",h.count?String(h.count):""],["How long to beat",i.hltb]]
+      .forEach(([k,v])=>{if(v==null||String(v).trim()==="")return;const r=dvMk("div"),dt=dvMk("dt"),dd=dvMk("dd");dt.textContent=k;dd.textContent=String(v);dd.title=String(v);r.append(dt,dd);grid.append(r)});
+    const si=$("dSecInfo");if(si)si.hidden=!grid.childElementCount}
+  // More's pills say what they do (fillDetails names some of them for the Thor's own Details)
+  {const lab=(id,t)=>{const b=$(id);if(!b)return;const sp=b.querySelector("span");if(sp)sp.textContent=t;else b.textContent=t};
+    lab("dManual",hasManual(g)?"Read the manual":"Read the booklet");lab("dInspect","Inspect the case");lab("dGameEmu","Choose emulator");lab("dBoxArt","Box art");lab("dBoxArtPc","Box art");lab("dCols","Add to My shelves");lab("dHide","Hide");
+    {const b=$("dTrailerPick");if(b)b.hidden=!(rom&&g.file&&api.trailerChoices&&pvMode()!=="off")} /* (beta.14) Change trailer */
+    $("dMoreBtn").hidden=![...$("dMenu").querySelectorAll("button")].some(b=>!b.hidden)} /* (a tile with nothing more to do: no ···) */
+  {const dd=$("dDesc");$("dMore").textContent=dd.classList.contains("clamp")?"More":"Less"}
+  // the tabs this game has; another game starts on Overview
+  const pcA=g.kind==="steam"&&isPcAch(g)&&!!dvAchP(g); /* ((T)rustyShelf) Steam achievements, once they're in */
+  const show={overview:true,ach:rom&&(!RA.on||raHas(s))||pcA,media:rom||!$("dShots").hidden,copy:rom};
+  for(const [k] of DV_SECS){const sc=dv.secs[k];if(sc)sc.hidden=!show[k];const t=dv.nav.querySelector(`.dv-t[data-s="${k}"]`);if(t)t.hidden=!show[k]}
+  dv.nav.hidden=Object.values(show).filter(Boolean).length<2;
+  $("dvAchOff").hidden=!(rom&&!RA.on&&!achLocal(s)); /* (beta.14: Xbox 360 and PS3 need no account: Xenia's and RPCS3's own) */
+  $("dvShotsH").hidden=$("dShots").hidden;$("dvArtBox").hidden=!rom;
+  $("dvIgdb").hidden=!(rom&&!ANDROID&&((i.shots||[]).length<6)&&!igdbOn()&&!(cfgInfo&&cfgInfo.config&&cfgInfo.config.ui&&cfgInfo.config.ui.moreShots===false));
+  dvSndPaint();dvFavPaint();dvStatusPaint(g);dvAchPaint(g);if(rom)dvCopy(g);
+  if(dv.fg!==gid){dv.fg=gid;dv.achF="all";dv.es.clear();dvShow("overview")}else dvShow(show[dv.cur]?dv.cur:"overview");
+  $("dvCap").hidden=!rom;dvCapGlyph(showPad())}
 (function(){const c=$("dActEnd");if(!c||$("dMoveEarlier"))return;
   const b1=document.createElement("button");b1.className="btn";b1.type="button";b1.id="dMoveEarlier";b1.textContent="Move earlier (←)";b1.title="Move this game earlier on the shelf (shortcut: [ or Shift+Left)";
   b1.addEventListener("click",()=>{const sh=cur(),g=curGame();if(sh&&g)moveGameCustom(sh,g,-1)});
@@ -4668,165 +5538,6 @@ function paintArtMatchBtn(g){const b=$("dArtMatch");if(!b)return;b.hidden=!artMa
   c.before(b1);c.before(b2);c.before(bs);
 })();
 
-/* ---------- (beta.12, Windows / Linux) Details, redesigned around the case ----------
-   The shelf fades away behind the game's own art (tinted with its console's shelf colour); the chosen 3D case stays where
-   it was and turns a little toward the page, which opens in the space the other cases left (details2.css). One page in
-   sections: LB / RB (Q / E) jump a section and the bar at the top shows where you are; the D-pad goes row to row (padNav)
-   and the page keeps the row clear of the hint bar (padSet). The panel's own elements (their ids) are moved into the
-   sections, so fillDetails, the previews and every button work as before. New here: Favourite, Your play (from the
-   sessions main keeps in history.json), Status, Your copy's objects and the placard. The Thor keeps its own Details. */
-const DV_SECS=[["overview","Overview"],["media","Screenshots"],["about","About"],["play","Your play"],["ach","Achievements"],["copy","Your copy"],["info","Info"]];
-const DV_STATUS=[["notstarted","Not started"],["playing","Playing"],["finished","Finished"],["abandoned","Abandoned"]];
-const DV_ICO={art:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 15l3-3 5 5"/></svg>',
-  book:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/></svg>',
-  pad:'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="11" rx="4"/><path d="M8 11v3M6.5 12.5h3M15 12h.01M17 13.5h.01"/></svg>',
-  heart:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>'};
-const dv={secs:{},nav:null,cur:"",lock:0,raf:0,back:null,poster:null,obj:{},gid:""};
-const dvMk=(tag,cls,html)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e};
-const statusOf=g=>{const o=g&&cfgInfo&&cfgInfo.config.games&&cfgInfo.config.games[g.id];return o&&o.status||""};
-const dvUrl=u=>`url("${String(u).replace(/"/g,"%22")}")`;
-// a picture is decoded first, then shown (never a half-drawn one), and only if it's still the one wanted
-function dvPic(u,put){if(!u){put("");return}const im=new Image();im.decoding="async";im.src=u;(im.decode?im.decode():Promise.resolve()).then(()=>put(u),()=>{})}
-function dvBuild(){
-  const d=$("details");if(!DV2||!d||d.classList.contains("dv2"))return;
-  d.classList.add("dv2");app.classList.add("dv2");
-  // behind the case: the game's art with the shelf's tint (the other cases fade out); under it, Inspect for the mouse
-  const bk=dvMk("div","dv-back",'<img alt="" decoding="async"><i></i>');bk.id="dvBack";bk.setAttribute("aria-hidden","true");$("scene").before(bk);
-  const cap=dvMk("button","dv-cap",'<span class="dv-capg" id="dvCapG"></span><span>Inspect the case</span>');cap.type="button";cap.id="dvCap";cap.addEventListener("click",()=>{if(mode==="details")openInspect()});$("scene").after(cap);
-  const hero=d.querySelector(".d-hero"),acts=d.querySelector(".d-actions");
-  // the section bar: a click (or a tap) jumps there; the controller uses the bumpers
-  const nav=dvMk("div","dv-nav");nav.id="dvNav";nav.setAttribute("role","tablist");nav.setAttribute("aria-label","Sections");const navT=dvMk("div","dv-navt");
-  nav.append(dvMk("span","dv-bump dv-lb"),navT,dvMk("span","dv-bump dv-rb"));dv.nav=nav;
-  const sec=(k,label)=>{const s=k==="overview"?hero:dvMk("section");s.classList.add("dv-sec");s.dataset.s=k;if(label){const h=dvMk("div","dv-sh");h.textContent=label;s.append(h)}dv.secs[k]=s;
-    const t=dvMk("div","dv-t");t.setAttribute("role","tab");t.dataset.s=k;t.textContent=DV_SECS.find(x=>x[0]===k)[1];t.addEventListener("click",()=>{setInput("pointer");dvGo(k)});navT.append(t);return s};
-  // Overview: the title, Play and its row (Favourite is new), then the trailer's box beside "Your play"
-  const ov=sec("overview");
-  const fav=dvMk("button","btn d-ico dv-fav",DV_ICO.heart+"<span>Favourite</span>");fav.type="button";fav.id="dFav";fav.title="Favourite (H)";fav.setAttribute("aria-pressed","false");
-  fav.addEventListener("click",()=>{Promise.resolve(toggleFav()).then(dvFavPaint,dvFavPaint)});($("dBoxArtPc")||$("dMoreBtn")).before(fav);
-  const tr=$("dTrailer");tr.innerHTML='<span class="dv-vfull"><span class="dv-trg" id="dvTrG"></span><span id="dvTrL">Pause</span></span>';tr.setAttribute("aria-label","Pause the trailer");tr.title="Pause (Y: full screen)"; /* (beta.12: A pauses / plays it here; Y is full screen) */
-  const vid=dvMk("div","dv-vid");vid.id="dvVid";const none=dvMk("span","dv-none");none.id="dvNone";vid.append($("dMedia"),none,tr,dvSndBuild());boxSync(); /* (beta.12: the speaker and volume bar; the box's sound follows its picture) */
-  const p1=dvMk("div","dv-p1",'<div class="dv-sh">Your play</div>');p1.append($("dStats"));
-  const duo=dvMk("div","dv-duo");duo.id="dvDuo";duo.append(vid,p1);
-  ov.append(acts,$("dMenu"),duo);
-  const media=sec("media","Screenshots");media.append($("dShots"));
-  const about=sec("about"),sa=$("dSecAbout");sa.classList.add("dv-sh");about.append(sa,$("dDesc"),$("dMore"));
-  // Your play: the numbers, the last eight weeks, and the Status the player sets
-  const play=sec("play","Your play");
-  const tiles=dvMk("div","dv-tiles");tiles.id="dvTiles";
-  const weeks=dvMk("div","dv-weeks",'<div class="dv-chart"><div class="dv-bars" id="dvBars"></div><div class="dv-wk"><span>8 weeks ago</span><span>This week</span></div></div><div class="dv-kv dv-r"><span>Hours by week</span><b id="dvWk"></b><small>this week</small></div>');weeks.id="dvWeeks";
-  const st=dvMk("div","dv-status",'<div class="dv-tx"><b>Status</b><small>Yours to set, for this game.</small></div><div class="dv-seg" role="radiogroup" aria-label="Status"></div>');st.id="dvStatus";
-  DV_STATUS.forEach(([k,l])=>{const b=dvMk("button","dv-opt");b.type="button";b.dataset.v=k;b.textContent=l;b.setAttribute("role","radio");b.setAttribute("aria-checked","false");b.addEventListener("click",()=>dvSetStatus(curGame(),k));st.lastElementChild.append(b)});
-  play.append(tiles,weeks,st);
-  const ach=sec("ach","Achievements");{const em=dvMk("em");em.id="dvAchSrc";em.textContent=" · RetroAchievements";ach.firstChild.append(em)}
-  const off=dvMk("p","dv-how");off.id="dvAchOff";off.textContent="Not connected. Sign in to RetroAchievements in Settings · Accounts & services, and this game's achievements show here.";
-  ach.append($("dAch"),off);
-  // Your copy: the box, spine, disc and manual as objects, with what's on file; the rows press the panel's own buttons
-  const copy=sec("copy","Your copy");{const em=dvMk("em");em.id="dvCopySum";copy.firstChild.append(em)}
-  const tray=dvMk("div","dv-tray");tray.id="dvTray";
-  [["box","Box"],["spine","Spine"],["disc","Disc"],["manual","Manual"]].forEach(([k,l])=>{const o=dvMk("div","dv-obj",`<div class="dv-art"><i class="dv-${k}"></i></div><b></b><small></small>`);o.dataset.o=k;o.querySelector("b").textContent=l;tray.append(o);dv.obj[k]=o});
-  const rows=dvMk("div","dv-rows");
-  const row=(id,ico,title,sub,target)=>{const b=dvMk("button","dv-row",`<span class="dv-ic">${ico}</span><span class="dv-tx"><b></b><small></small></span><span class="dv-val"></span><span class="dv-chev" aria-hidden="true">›</span>`);b.type="button";b.id=id;
-    b.querySelector("b").textContent=title;b.querySelector("small").textContent=sub;b.addEventListener("click",()=>{const t=target();if(t&&!t.hidden)t.click()});rows.append(b)};
-  row("dvArt",DV_ICO.art,"Box art","Front, back, spine and disc in the Art Studio.",()=>$("dBoxArt"));
-  row("dvMan",DV_ICO.book,"Find a manual…","Search online, or add your own scan.",()=>$("dChooseManual"));
-  row("dvEmu",DV_ICO.pad,"Emulator for this game","",()=>$("dGameEmu"));
-  copy.append(tray,rows,$("dArt"));
-  // Info: a museum placard, then how it plays and the launch command at the bottom
-  const info=sec("info"),si=$("dSecInfo");si.classList.add("dv-sh");
-  const plac=dvMk("div","dv-plac",'<div class="dv-pl" id="dvPl"></div><h4 class="dv-ph" id="dvPh"></h4>');plac.append($("dGrid"));
-  info.append(si,plac,$("dHow"),d.querySelector(".d-adv"));
-  const foot=dvMk("div","dv-foot");foot.setAttribute("aria-hidden","true"); /* (the page fades out under the hint bar) */
-  hero.before(nav);hero.after(media,about,play,ach,copy,info);d.after(foot);
-  // the bar follows the page (one look a frame while it scrolls, nothing at rest)
-  d.addEventListener("scroll",()=>{if(!dv.raf)dv.raf=requestAnimationFrame(()=>{dv.raf=0;dvWhere()})},{passive:true});
-  // the trailer's box scrolled out of sight pauses its video; back in sight it plays on
-  if(window.IntersectionObserver)new IntersectionObserver(es=>{const v=$("dVideo");if(!v.getAttribute("src")||mode!=="details"||PV.held)return;for(const e of es){if(e.isIntersecting){if(v.paused)v.play().catch(()=>{})}else if(!v.paused)v.pause()}},{root:d,threshold:.2}).observe($("dMedia"));
-}
-// a screenshot picked: it becomes the trailer box's picture (under the video, if one is playing)
-function dvShot(u){const pu=u?thumb(u,512):"";if(!pu||dv.poster===pu)return;dv.poster=pu;$("dvVid").classList.remove("dv-empty");dvPic(pu,x=>{if(dv.poster===x)$("dMediaIn").style.backgroundImage=dvUrl(x)})}
-function dvList(){return DV_SECS.map(x=>dv.secs[x[0]]).filter(s=>s&&!s.hidden)}
-function dvNavH(){return dv.nav?dv.nav.offsetHeight:0}
-// the lowest a row may sit: above the hint bar where that bar lies over the page
-function dvClearBottom(pr){const h=$("hints");if(!h||h.hidden)return pr.bottom;const r=h.getBoundingClientRect();return r.height&&r.top<pr.bottom&&r.right>pr.left?Math.min(pr.bottom,r.top-10):pr.bottom}
-const dvSecOf=el=>{const s=el&&el.closest&&el.closest(".dv-sec");return s?s.dataset.s:""};
-function dvMark(k){if(!k||dv.cur===k||!dv.nav)return;dv.cur=k;dv.nav.querySelectorAll(".dv-t").forEach(t=>{const on=t.dataset.s===k;t.classList.toggle("cur",on);t.setAttribute("aria-selected",String(on))})}
-function dvFocused(el){if(performance.now()<dv.lock)return;dv.hold=null;dvMark(dvSecOf(el))}
-// where you are: the section of the item you're on while it's in view, else the one at the top of the page
-function dvWhere(){if(mode!=="details"||performance.now()<dv.lock)return;const d=$("details"),L=dvList();if(!L.length)return;
-  /* a section jumped to stays the one shown while the page rests there (even when its first item is further down) */
-  if(dv.hold){if(Math.abs(d.scrollTop-dv.hold.T)<24){dvMark(dv.hold.k);return}dv.hold=null}
-  const pr=d.getBoundingClientRect(),top=pr.top+dvNavH(),bot=dvClearBottom(pr),f=d.querySelector(".pad-focus");
-  if(f){const r=f.getBoundingClientRect();if(r.height&&r.top>=top-2&&r.bottom<=bot+2){dvMark(dvSecOf(f));return}}
-  if(d.scrollTop+d.clientHeight>=d.scrollHeight-4){dvMark(L[L.length-1].dataset.s);return}
-  const y=d.scrollTop+dvNavH()+d.clientHeight*.15;let k=L[0].dataset.s;for(const s of L)if(s.offsetTop<=y)k=s.dataset.s;dvMark(k)}
-// a section: the page glides to it and the controller lands on its first item (or the next one below, if it has none)
-function dvGo(k){const d=$("details"),s=dv.secs[k];if(!s||s.hidden||mode!=="details")return;dMenuClose(true);
-  const T=k==="overview"?0:Math.max(0,Math.min(d.scrollHeight-d.clientHeight,s.offsetTop-dvNavH()-6));
-  d._gT=T;d._gAt=performance.now();if(Math.abs(d.scrollTop-T)>.5)d.scrollTo({top:T,behavior:document.body.classList.contains("reduce-motion")?"auto":"smooth"});
-  dv.lock=0;dvMark(k);dv.lock=performance.now()+800;dv.hold={k,T};
-  let it=k==="overview"?$("dPlay"):padItems(s)[0];
-  if(!it){const L=padItems(d);it=L.find(e=>s.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)||null}
-  if(it)padSet(d,it)}
-function dvJump(dir){if(mode!=="details")return;const L=dvList();if(!L.length)return;let i=L.findIndex(s=>s.dataset.s===dv.cur);if(i<0)i=0;
-  const j=i+(dir>0?1:-1);if(j<0||j>=L.length)return;dvGo(L[j].dataset.s);play_("tick",{dir:dir>0?1:-1})}
-function dvCapGlyph(pad){const c=$("dvCapG"),t=$("dvTrG"),k=pad?"p":"k";if(dv.glyphs===k+glyphStyle())return;dv.glyphs=k+glyphStyle();
-  if(c)c.innerHTML=pad?glyph("R3"):'<span class="g">V</span>';if(t)t.innerHTML=pad?glyph("x"):'<span class="g">Enter</span>';
-  if(dv.nav){const b=dv.nav.querySelectorAll(".dv-bump");b[0].innerHTML=pad?glyph("L1"):'<span class="g">Q</span>';b[1].innerHTML=pad?glyph("R1"):'<span class="g">E</span>'}}
-function dvFavPaint(){const b=$("dFav"),g=curGame();if(!b)return;const ok=!!g&&isGame(g),on=ok&&isFav(g);b.hidden=!ok;b.classList.toggle("set",on);b.setAttribute("aria-pressed",String(on));b.title=on?"In your favourites (H takes it out)":"Add to your favourites (H)"}
-function dvStatusPaint(g){const v=statusOf(g);$("dvStatus").querySelectorAll(".dv-opt").forEach(b=>{const on=b.dataset.v===v;b.classList.toggle("on",on);b.setAttribute("aria-checked",String(on))})}
-// Status: the one pressed again clears it; saved per game in the settings (main: game:status)
-async function dvSetStatus(g,k){if(!g||!isGame(g)||!api.gameStatus)return;const v=statusOf(g)===k?"":k,c=cfgInfo&&cfgInfo.config;
-  if(c){c.games=Object.assign({},c.games);const o=Object.assign({},c.games[g.id]);if(v)o.status=v;else delete o.status;if(Object.keys(o).length)c.games[g.id]=o;else delete c.games[g.id]}
-  dvStatusPaint(g);play_("tick",{dir:1});
-  try{const r=await api.gameStatus(g.id,v);if(r&&r.games&&cfgInfo)cfgInfo.config.games=r.games}catch(e){toast(String(e&&e.message||e))}
-  if(mode==="details"&&curGame()===g)dvStatusPaint(g)}
-// Your play, from the history main keeps: launches, time, last played, and (since beta.12) first played, the longest
-// session and the last sessions (start, length in seconds)
-const dvAgo=t=>{const d=Math.floor((Date.now()-t)/864e5);return d<1?"today":d<2?"yesterday":d<14?d+" days ago":d<61?Math.round(d/7)+" weeks ago":d<730?Math.round(d/30.4)+" months ago":Math.round(d/365)+" years ago"};
-function dvStats(g){const h=HIST[g.id]||{},S=Array.isArray(h.s)?h.s:[],n=h.count||0,ms=h.ms||(g.kind==="steam"&&g.minutes?g.minutes*60000:0),sh=shelfFor(g);
-  const day=t=>new Date(t).toLocaleDateString(undefined,{day:"numeric",month:"short",year:"numeric"});
-  const m0=new Date();m0.setDate(1);m0.setHours(0,0,0,0);let month=0,long=h.long||0;for(const [t,l] of S){if(t*1000>=m0.getTime())month+=l*1000;if(l*1000>long)long=l*1000}
-  let tot=0;for(const x of (sh&&sh.items)||[]){const e=x&&HIST[x.id];if(e&&e.ms)tot+=e.ms}
-  const avg=h.ms&&n?h.ms/n:0;
-  const T=[["Play time",ms?fmtPlay(ms):"Not yet","all sessions"],["Launches",String(n),n===1?"time started":"times started"],["Average",avg?fmtPlay(avg):"–","a session"],
-    ["Last played",h.last?fmtDate(h.last/1000):"Never",h.last?day(h.last):""],["First played",h.first?day(h.first):n?"Not recorded":"Not yet",h.first?dvAgo(h.first):n?"recorded from now on":""],
-    ["Longest",long?fmtPlay(long):"–","one session"],["This month",month?fmtPlay(month):"None",new Date().toLocaleDateString(undefined,{month:"long"})],
-    ["Of "+(sh&&sh.name||"its shelf"),tot&&h.ms?Math.max(1,Math.round(100*h.ms/tot))+"%":"–","of your time on it"]];
-  const tiles=$("dvTiles");tiles.textContent="";T.forEach(([k,v,sm])=>{const t=dvMk("div","dv-tile");t.dataset.k=k;const a=dvMk("span"),b=dvMk("b"),c=dvMk("small");a.textContent=k;b.textContent=v;c.textContent=sm;t.append(a,b,c);tiles.append(t)});
-  // hours by week: the last eight weeks, this one on the right
-  const W=new Array(8).fill(0),now=Date.now()/1000;for(const [t,l] of S){const k=Math.floor((now-t)/604800);if(k>=0&&k<8)W[7-k]+=l}
-  const mx=Math.max(...W),bars=$("dvBars");bars.textContent="";W.forEach(v=>{const b=dvMk("i");b.style.height=(mx?Math.max(3,Math.round(100*v/mx)):3)+"%";b.title=v?fmtPlay(v*1000):"None";bars.append(b)});
-  $("dvWk").textContent=W[7]?fmtPlay(W[7]*1000):"None"}
-function dvCopy(g){const a=g.art||{},s=shelfFor(g),st=stOf(g),man=Array.isArray(a.manual)?a.manual:[],same=dv.gid===String(g.id);dv.gid=String(g.id);
-  const O={box:[!!a.front,a.front?(a.back?"Front and back":"Front only"):"No scan yet",frontUrl(g)],spine:[!!a.spine,a.spine?"On file":"No scan yet",a.spine],
-    disc:[!!a.disc,a.disc?"On file":"No scan yet",a.disc],manual:[man.length>0,man.length?`${man.length} pages`:g.manualMiss?"None found online":"Not yet",man[0]]};
-  let n=0;for(const k of Object.keys(O)){const [ok,txt,u]=O[k],o=dv.obj[k],pic=o.querySelector(".dv-art i"),sm=o.querySelector("small");if(ok)n++;
-    o.classList.toggle("miss",!ok);sm.textContent=txt;sm.classList.toggle("ok",ok);if(k==="disc")o.querySelector("b").textContent=s?mediaWord(s.id):"Disc";
-    if(k==="spine"){const sb=st.spineBand||{};pic.style.setProperty("--sb",sb.bg||"#2c2c35");pic.style.setProperty("--sf",sb.fg||"#c3c3cf");pic.textContent=a.spine?"":g.title}
-    const want=typeof u==="string"&&u?thumb(u,k==="box"||k==="manual"?220:160):"";if(!same)pic.style.backgroundImage="";pic.dataset.want=want;
-    dvPic(want,x=>{if(pic.dataset.want===x)pic.style.backgroundImage=x?dvUrl(x):""})}
-  $("dvCopySum").textContent=n===4?" · all on file":` · ${n} of 4 on file`;
-  const ba=$("dBoxArt"),cm=$("dChooseManual"),ge=$("dGameEmu"),mn=$("dvMan"),em=$("dvEmu");
-  $("dvArt").hidden=!ba||ba.hidden;mn.hidden=!cm||cm.hidden;if(cm)mn.querySelector("b").textContent=cm.textContent;em.hidden=!ge||ge.hidden;
-  const own=gameEmu(g);em.querySelector("small").textContent=[String(g.file||"").split(/[\\/]/).pop(),fmtSize(g.sizeBytes),g.discs&&g.discs.length>1?g.discs.length+" discs":""].filter(Boolean).join(" · ");
-  em.querySelector(".dv-val").textContent=own?emuLabel(own):`${s.emulatorName||"Emulator"}, the shelf's`}
-function dvFill(g){const d=$("details");if(!d.classList.contains("dv2")||!g)return;const s=shelfFor(g),i=g.info||{},rom=g.kind==="rom",game=rom||g.kind==="steam";
-  app.style.setProperty("--dv-tint",stOf(g).glow||"#9d8cff");
-  // the art behind the case, and the trailer box's poster: fan art first, then a screenshot, then the box's own art
-  const shots=rom&&i.shots||[],art=(rom&&i.bg)||(g.art&&g.art.hero)||shots[0]||frontUrl(g)||"",post=(rom&&i.bg)||shots[0]||(g.art&&g.art.hero)||""; /* (never the cover: the real case is right there) */
-  const bu=art?thumb(art,360):"";if(dv.back!==bu){dv.back=bu;dvPic(bu,u=>{if(dv.back!==u)return;const im=$("dvBack").firstChild;if(u)im.src=u;else im.removeAttribute("src")})}
-  const pu=post?thumb(post,512):"";if(dv.poster!==pu){dv.poster=pu;$("dMediaIn").style.backgroundImage="";dvPic(pu,u=>{if(dv.poster===u)$("dMediaIn").style.backgroundImage=u?dvUrl(u):""})}
-  $("dvVid").classList.toggle("dv-empty",!pu);$("dvNone").textContent=$("dTrailer").hidden?"No trailer or screenshots yet":"Trailer";
-  /* ((T)rustyShelf) a Steam game's achievements (main/pcach.js) have the section too, once they're in (pcAchDetails shows it) */
-  const pcA=typeof isPcAch==="function"&&isPcAch(g)&&!$("dAch").hidden;$("dvAchSrc").textContent=pcA?" · Steam":" · RetroAchievements";
-  const show={overview:true,media:!$("dShots").hidden,about:!$("dDesc").hidden,play:game,ach:rom&&(!RA.on||raHas(s))||pcA,copy:rom,info:true};
-  for(const [k] of DV_SECS){const sc=dv.secs[k];if(sc)sc.hidden=!show[k];const t=dv.nav.querySelector(`.dv-t[data-s="${k}"]`);if(t)t.hidden=!show[k]}
-  $("dvDuo").hidden=!game;$("dvAchOff").hidden=!(rom&&!RA.on);
-  dvSndPaint();
-  {const by=[i.dev,i.pub&&i.pub!==i.dev?i.pub:""].filter(Boolean).join(" · ");if(by&&game){const e=dvMk("span","dv-by");e.textContent=by;$("dChips").append(e)}} /* (after the chips: developer · publisher) */
-  dvFavPaint();dvStatusPaint(g);if(game)dvStats(g);if(rom)dvCopy(g);
-  $("dvPl").textContent=[g.kind==="steam"?(PC_SRC[g.source]||"PC"):s&&s.name,yearOf(g),i.dev].filter(Boolean).join(" · ");$("dvPh").textContent=g.title;
-  $("dvCap").hidden=!rom;dvCapGlyph(showPad());if(d.scrollTop<4){dv.lock=0;dv.hold=null;dvMark("overview")}}
 dvBuild();
 
 // Called by the setup screen.
@@ -4838,6 +5549,8 @@ window.Shelf={
     qmOpen:()=>{if(mode==="browse"&&!qm.open)qmOpen()},qmClose:()=>{if(qm.open)qmClose(true)},qmOn:()=>!!qm.open,artStudio:()=>{const g=curGame();if(g&&g.kind==="rom"&&g.file&&api.artStudio)artStudioFor(g)},
     glyph:k=>glyph(k),pad:()=>showPad(),uiSet:(k,v)=>uiSet(k,v),poke:()=>{lastInputAt=performance.now()}},
   companionPlay,smoothTest,holdInput,
+  _pickBuild:g=>pickBuild(g), // (beta.11, tests) the Switch 2 "Start in which build?" list for a game
+  reshelf:()=>{reshelfWanted=true}, // (beta.11) Settings → Surprise me / Emulator case: the shelves are rebuilt the moment Settings closes (settingsClosed)
   // (beta.5) Settings → Search for a cover: the picker again for that game, with SteamGridDB's covers for the typed name
   pcCoverSearch:(id,term)=>{const g=allShelves.flatMap(s=>s.items||[]).find(x=>x&&x.id===id);if(g)setTimeout(()=>pcCoverOpen(g,term),350)},
   // (beta.9) Settings → Custom games: covers for every custom game (one by one in the picker, or the best match for each)
@@ -4845,7 +5558,6 @@ window.Shelf={
   _exit:{start:()=>holdExitStart(),cancel:()=>holdExitCancel(),open:()=>!!hx}, // (tests)
   _play:id=>{const g=allShelves.flatMap(x=>x.items||x.games||[]).find(x=>x&&x.id===id);if(g)launchNow(g);return !!g}, // (tests: Play on a game by id)
   pcCoverAuto:()=>pcCoverAuto(),pcCoverUndo:()=>pcCoverUndo(),coverUndoCount:()=>coverUndo.length,
-  reshelf:()=>{reshelfWanted=true}, // (beta.11) Settings → Surprise me / Emulator case: the shelves are rebuilt the moment Settings closes (settingsClosed)
   // (beta.7) test hooks for the library pass: the filters on offer, picking one, the shelf's games and the one in view
   // a PC game in a console box: the case colours the shelf gives it (android-app/ci/boxcolor-test.js)
   _boxStyle:plat=>{const b=stOf({kind:"steam",artFrom:"console",boxPlat:plat});return {case:b.caseColor,side:b.caseSide}},
@@ -4857,23 +5569,22 @@ window.Shelf={
   _lib:{filters:()=>filterList(),filter:v=>pickSort(1,v),select:id=>{const i=cur()?cur().items.findIndex(g=>g.id===id):-1;if(i<0)return false;go(i);return true},cur:()=>{const g=curGame();return g?{id:g.id,title:g.title,kind:g.kind}:null},
     games:()=>(cur()?cur().items.filter(isGame):[]).map(g=>({id:g.id,year:yearOf(g),genres:genresOf(g)})),shelves:()=>shelves.map(s=>({id:s.id,name:s.name,col:!!s.col,ids:(s.items||[]).filter(isGame).map(g=>g.id),tiles:(s.items||[]).filter(g=>g.kind==="random"||g.kind==="emulator").map(g=>({id:g.id,kind:g.kind,title:g.title})),last:((s.items||[])[(s.items||[]).length-1]||{}).id||null,random:(s.items||[]).some(i=>i&&i.kind==="random")}))},
   // (beta.7) Settings changed your collections: their shelves are made again (the one you're on stays, if it still has games)
-  previewStop:()=>{if(PV){pvStop();pvBackStop()}},setCollections:list=>{if(!cfgInfo||!Array.isArray(list))return;cfgInfo.config.ui.collections=list;const was=cur();buildHome();
-    // (beta.10) the shelf you were on is gone (buildHome keeps the index, so another shelf slid into it): show that shelf's own cases, from its first game
-    if(cur()!==was){closeDetails(true);sel=cur()?Math.max(0,cur().items.findIndex(isGame)):0;flipped=false;spin=0;spinT=0;cancelAnimationFrame(spinRaf);spinRaf=0;build();if(cur()){updateInfo();raShelfLoad();preloadModel()}tuneTo(cur());save();return}
-    renderTabs();if(cur()&&cur().col)build()},
+  previewStop:()=>{if(PV){pvStop();pvBackStop()}},setCollections:list=>{if(!cfgInfo||!Array.isArray(list))return;cfgInfo.config.ui.collections=list;reHome()},
+  // (beta.14) Settings → My shelves → Automatic shelves switched (ui.autoShelves), and the genres / consoles a shelf can fill itself from
+  setAutoShelves:o=>{if(!cfgInfo||!o||typeof o!=="object")return;cfgInfo.config.ui.autoShelves=Object.assign({},o);reHome()},autoChoices:()=>autoChoices(),
   homeButton:()=>{if(qm.open){qmClose();return "closed"}qmOpen();return qm.open?"opened":"busy"},quickMenuOpen:()=>!!qm.open, // the Thor's Home key while (T)rustyShelf is the Home app
-  _mus:{set:(k,v)=>musSetOpt(k,v),style:()=>musStyle(),hist:h=>{HIST=Object.assign({},HIST,h||{})},tv:()=>({ch:tvS.ch,n:tvS.list.length,list:tvS.list.slice(0,4).map(e=>String(e.key).slice(0,12)),i:tvS.i,ads:tvS.ads.length,bad:[...tvS.bad],guide:!!tvS.guide}),games:()=>allShelves.filter(sh=>sh.kind==="console").flatMap(sh=>sh.items.filter(isGame).map(g=>({id:g.id,title:g.title,sys:sh.id})))}, // museum test hooks (the harness can't see these names)
+  _mus:{set:(k,v)=>musSetOpt(k,v),style:()=>musStyle(),hist:h=>{HIST=Object.assign({},HIST,h||{})},tv:()=>({ch:tvS.ch,n:tvS.list.length,list:tvS.list.slice(0,4).map(e=>String(e.key).slice(0,12)),i:tvS.i,ads:tvS.ads.length,bad:[...tvS.bad],guide:!!tvS.guide}),games:()=>allShelves.filter(sh=>sh.kind==="console").flatMap(sh=>ownItems(sh).filter(isGame).map(g=>({id:g.id,title:g.title,sys:sh.id})))}, // museum test hooks (the harness can't see these names)
   refresh,flushSaves,toast,shuffle,cleanLogo,attractNow:()=>{lastInputAt=-1e9;attractCheck()},sound:(o)=>{if(o&&o.enabled!=null){soundOn=!!o.enabled;musTvVol()}if(o&&o.volume!=null&&cfgInfo){cfgInfo.config.ui.volume=+o.volume;paintVol()}if(window.Sound){Sound.set(o);if(o.preview)Sound.play(o.preview);if(o.music!=null||o.musicLevel!=null){if(o.music!=null)mmTrack=String(o.music);if(o.musicLevel!=null)mmLevel=+o.musicLevel;ambient(mmWant)}else if(o.enabled===true)ambient(mmWant)}},raReload:()=>{RA.shelf={};RA.game.clear();raInit()},
   // Settings closed without a rescan: pick up what refresh() used to re-read (sound on/off, the volume icon, prompts)
   settingsClosed:()=>{if(cpReturn){const x=cpReturn;cpReturn=null;const g=allShelves.flatMap(s=>s.items||[]).find(y=>y&&y.id===x.id);if(g)setTimeout(()=>pcCoverOpen(g,x.term),350)} /* (beta.9) back from the SteamGridDB key's page: the cover picker again */
     if(!cfgInfo)return;const u=cfgInfo.config.ui;soundOn=u.sound!==false;paintVol();buttonsPref=u.buttons||"auto";applyUiAll();renderHints.sig="";renderHints();updateInfo() /* (Show game sizes) */;updateSkipText();lastInputAt=performance.now();
+    BIOS_ST.clear(); /* (beta.14) a BIOS file added, or an emulator changed, in Settings: looked at again */
     if(reshelfWanted&&lastLib){reshelfWanted=false;pendingLib=null;refresh(true,lastLib)}}, // (beta.11) Surprise me / Emulator case changed: the shelves without the case at once (it lingered a few seconds)
   // Settings reads the controller itself: its presses count as activity (attract, dimming), and none of them act while
   // the dimmed screen is up or the press that woke it is still held
   _wake:()=>{lastInputAt=dimAt=performance.now()},padBlocked:()=>dimOn||dimSwallowPad,
   setMode:m=>{if(m!=="browse"&&m!=="details")qmClose(true);mode=m},closePanels:()=>{closeDetails(true);closeCustomize()},
   setButtons,
-  reloadMusic:()=>window.UserMusic?UserMusic.reload():Promise.resolve(0),
   reloadSongs:()=>window.Sound&&Sound.loadSongs?Sound.loadSongs(api,cfgInfo&&cfgInfo.config.ui.builtInSongs):Promise.resolve(null),
   _slide:(id,title)=>{const sh=shelves.find(x=>x.id===id)||{id,name:(WORDMARKS[id]||[id])[0],emulatorName:"Emulator"};const g=(sh.items||sh.games||[]).find(x=>x.kind==="rom"&&x.hue!=null)||{kind:"rom",id:"t_"+id,title:title||"Test Game",hue:200,art:{}};mode="launch";runSlide(sh,g,()=>{},false)},
   _slideHide:()=>{hideInsert();mode="browse"},
@@ -4887,6 +5598,21 @@ window.Shelf={
   /* ((T)rustyShelf, its discussion 33) Settings → Collections → Add a tag shelf: the genres your games have, most games first */
   genreCounts:()=>{const m=new Map(),seen=new Set();allShelves.forEach(sh=>{if(!sh||sh.kind==="home"||sh.col)return;(sh._base||sh.items||[]).forEach(g=>{if(!g||!isGame(g)||seen.has(g.id))return;seen.add(g.id);for(const x of genresOf(g)){const k=x.replace(/\s+/g," ").trim();if(k)m.set(k,(m.get(k)||0)+1)}})});return [...m].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,60)},
   gameCounts:()=>{const o={};(lastLib||[]).forEach(s=>{if(s&&s.id)o[s.id]=(s.games||[]).length});return o}, // Settings' console pages and tiles ("13 games")
+  caseRatio:id=>{const s=STYLE[id];return s&&s.ratio>0?s.ratio:null}, // (beta.14) the Art Studio's "On your shelf" case takes the shelf's own shape (a DS case, not a tall box)
+  caseShape:id=>{const s=STYLE[id];return s?{ratio:s.ratio,depth:s.depth,pack:packOf(s)}:null}, // (beta.14) a console's case: width / height, thickness / width and what it's made of
+  /* (beta.14: Art Studio changes must show at once, every console and game) a pick in the Studio (settings.js artPatch)
+     hands over the game's new pictures (main's versioned addresses, the ones the library uses): the game takes them on every
+     shelf it's on, and its cases already built swap in place (front decoded first; spine; the back drawn again when next
+     needed), with no rescan and no rebuild. The library refresh that follows finds them the same and keeps the cases */
+  artPlaced:o=>{if(!o||!o.file||!o.art||typeof o.art!=="object")return 0;const f=String(o.file).toLowerCase(),P=["front","back","spine","disc"];let n=0;
+    const same=g=>!!(g&&g.file&&String(g.file).toLowerCase()===f),take=g=>{g.art=Object.assign({},g.art||{});P.forEach(p=>{if(o.art[p])g.art[p]=o.art[p]});if(g.art.madeBack&&o.art.back)g.art.madeBack=false;if(g.art.madeSpine&&o.art.spine)g.art.madeSpine=false};
+    for(const sh of allShelves)for(const g of (sh.games||[]))if(same(g)){take(g);n++}
+    for(const sh of shelves)for(const g of (sh.items||[]))if(same(g)&&!(sh.games||[]).includes(g))take(g);
+    for(const s of slots){if(!s.el||!same(s.g))continue;const g=s.g;take(g); /* (a case's game can be its own copy: the Home shelf's) */
+      if(o.art.spine){const su=ANDROID?thumb(g.art.spine,bh*OS):g.art.spine;if(ANDROID)spineSwap(s,su);else spineOn(s,su)}
+      if(o.art.back&&s.back){s.back.innerHTML="";s.backDrawn=false;if(s===slots[sel])ensureBack(true)}
+      if(o.art.front&&s.img){if(ANDROID)artSwapQueue(s);else setFront(s,g,g.art.front)}}
+    return n},
   getMode:()=>mode,
   // Android's background box art: which shelf is in front and the game in focus (its cases come first in the fetch queue;
   // full: also the shelf's game ids in order), and how long since the last press (the museum's quiet moments)
@@ -4896,8 +5622,7 @@ window.Shelf={
   // the cases in view swap their cover in place, nothing is rebuilt; cases not built yet pick it up when they are
   artUpdated:ids=>{const want=new Set((ids||[]).map(String));let n=0;for(const s of slots){if(!s.el||!s.g||!want.has(String(s.g.id)))continue;const g=s.g;
     // a spine that arrived after the case was made (Android's full box art, or one picked in Art Studio): onto its sides as mount() puts it
-    if(g.art&&g.art.spine){const su=ANDROID?thumb(g.art.spine,bh*OS):g.art.spine,have=s.el.querySelectorAll(".spine-img");if(have.length)have.forEach(sp=>{if(sp.getAttribute("src")!==su)sp.src=su});
-      else s.el.querySelectorAll(".f-left,.f-right").forEach(face=>{const sp=new Image();sp.className="spine-img";sp.alt="";sp.draggable=false;sp.decoding="async";sp.src=su;sp.onerror=()=>sp.remove();face.appendChild(sp)})}
+    if(g.art&&g.art.spine){const su=ANDROID?thumb(g.art.spine,bh*OS):g.art.spine;if(ANDROID)spineSwap(s,su);else spineOn(s,su)}
     if(!s.img||!(g.art&&g.art.front))continue;if(ANDROID)artSwapQueue(s);else setFront(s,g,g.art.front);n++} /* Android: decoded first, one swap per frame, never mid-slide */
     // a case still waiting for its generated cover would otherwise paint that over the real picture a moment later
     if(coverQ.length)coverQ=coverQ.filter(q=>!(q.g&&want.has(String(q.g.id))&&q.g.art&&q.g.art.front));
@@ -4913,13 +5638,23 @@ window.Shelf._find={
   pad:()=>showPad(),glyph:k=>glyph(k),can:()=>mode==="browse"&&!sysBusy()&&!smoothTest.on&&!app.classList.contains("launching")&&!app.classList.contains("returning")&&!document.querySelector("#insert.on,#launch.on"), /* (never over a game starting: the insert, the Starting… screen) */
   thumb:u=>thumb(u,64),snd:(n,o)=>play_(n,o),
   games:()=>{const out=[],seen=new Set();allShelves.forEach(sh=>{if(!sh||sh.kind==="home")return;(sh._base||sh.items||[]).forEach(g=>{if(!g||!isGame(g)||seen.has(g.id))return;seen.add(g.id);const h=histOf(g);
-    out.push({id:g.id,title:String(g.title||""),sys:sh.name||"",art:(g.art&&g.art.front)||"",hue:g.hue,last:(h&&h.count&&h.last)||0})})});return out},
+    out.push({id:g.id,title:String(g.title||""),sys:sh.name||"",art:(g.art&&g.art.front)||"",hue:g.hue,last:(h&&h.count&&h.last)||0})})});
+    /* (beta.14) hidden games too, marked: choosing one unhides it (never in Kid mode) */
+    const hid=hiddenSet();if(hid.size&&lastLib&&!kidOn())lastLib.forEach(s=>(s.games||[]).forEach(g=>{if(!g||!hid.has(String(g.id))||seen.has(g.id))return;seen.add(g.id);out.push({id:g.id,title:String(g.title||""),sys:s.name||"",art:(g.art&&g.art.front)||"",hue:hash(String(g.title||""))%360,last:0,hidden:true})}));
+    return out},
+  unhide:async id=>{if(kidOn())return false;await setHidden(id,false);return window.Shelf._find.go(id)},
   go:id=>{if(mode!=="browse"||sysBusy())return false;let sh=null,g=null;
     for(const s of allShelves){if(!s||s.kind==="home")continue;const x=(s._base||s.items||[]).find(y=>y&&isGame(y)&&String(y.id)===String(id));if(x){sh=s;g=x;break}}
     if(!g)return false;if(sh.items.indexOf(g)<0&&filterBy!=="all"){pickSort(1,"all");toast("Showing all games again")}
     const si=shelves.indexOf(sh),j=sh.items.indexOf(g);if(si<0||j<0)return false;
     if(si===sysIdx)go(j);else{sysIdx=si;sel=j;flipped=false;spin=0;spinT=0;cancelAnimationFrame(spinRaf);spinRaf=0;build();tuneTo(cur());raShelfLoad();preloadModel();save()}
     lastInputAt=performance.now();return true}};
+/* (beta.14) + Add to…, for the device test: a shelf's games (its own, all, the added ones), the shelf going to a game on a
+   given shelf (as Find's go, no slide), and the shelf the game in view belongs to */
+window.Shelf._adds={ids:sid=>{const s=allShelves.find(x=>x&&x.id===sid);return s?{own:ownItems(s).filter(isGame).map(g=>g.id),all:(s.items||[]).filter(isGame).map(g=>g.id),added:s._adds?[...s._adds].map(g=>g.id):[]}:null},
+  go:(sid,gid)=>{if(mode!=="browse"||sysBusy())return false;const si=shelves.findIndex(s=>s&&s.id===sid);if(si<0)return false;const j=shelves[si].items.findIndex(g=>g&&String(g.id)===String(gid));if(j<0)return false;
+    if(si===sysIdx)go(j);else{sysIdx=si;sel=j;flipped=false;spin=0;spinT=0;cancelAnimationFrame(spinRaf);spinRaf=0;build();tuneTo(cur());raShelfLoad();preloadModel();save()}lastInputAt=performance.now();return true},
+  on:()=>{const s=cur(),g=curGame();return {shelf:s&&s.id,game:g&&g.id,own:g?(shelfFor(g)||{}).id:null}}};
 // Settings → a console's "Customize" button: switch the shelf to that console (the usual slide) and open Customize
 // for it once the switch has landed. Closes nothing else; false when there's no such shelf or the shelf isn't in view.
 window.Shelf.openCustomize=systemId=>{if(mode!=="browse"&&mode!=="details")return false;const i=shelves.findIndex(s=>s.id===systemId);if(i<0)return false;
@@ -4931,13 +5666,54 @@ window.Shelf._dim=()=>dimStart(); // test hook: dim the screen now
 // A second screen (the AYN Thor's bottom screen, Android build: android-bottom.js). "bs-select" fires once the shelf has
 // rested on something for a moment, never per slide frame; Shelf.bottomInfo() describes it as plain data, and
 // Shelf.bottomCmd() runs the few shelf actions its touch buttons offer. Nothing listens to any of it on Windows.
-function bsSelectSoon(){if(!window.bsPlatform||bsPlatform.os!=="android")return; /* only the Android build has a second screen: Windows keeps no timer */clearTimeout(bsSelectSoon.t);bsSelectSoon.t=setTimeout(()=>{const g=curGame();dispatchEvent(new CustomEvent("bs-select",{detail:{id:g?String(g.id!=null?g.id:g.title):""}}))},380)}
+/* (beta.12) what the top screen is doing besides the shelf, for the bottom screen's companions: a manual or a guide being
+   read, Find a game, a game's Details. "bs-ctx" fires a moment after any change (never per frame); android-bottom.js asks
+   Shelf.bottomCtx() then and sends it only when it differs. Shelf.bottomCmd's rd / find / det / sys answer its buttons */
+function bsCtxSoon(){if(!ANDROID)return;clearTimeout(bsCtxSoon.t);bsCtxSoon.t=setTimeout(()=>dispatchEvent(new Event("bs-ctx")),90)}
+window.Shelf._ctxSoon=bsCtxSoon;
+window.Shelf.bottomCtx=()=>{
+  if(window.BS_STUDIO&&BS_STUDIO.isOpen())return null; // (the Art Studio has the bottom screen, even when it was opened from Details)
+  if(rd.open){const g=curGame();return {kind:"reader",src:"manual",title:g?String(g.title||""):"",label:$("rdCount").textContent,page:rd.i+1,pages:rd.pages.length,one:!!rd.one,zoom:rd.z>1}}
+  if(rdr.open&&rdr.item)return {kind:"reader",src:"guide",title:String(rdr.item.title||""),label:rdr.n?rdrLabel():"Opening…",page:rdr.n?Math.max(0,rdrSpread(rdr.s)[0])+1:0,pages:rdr.n,one:!rdr.dual,zoom:rdr.zoom>1};
+  if(mode==="find"&&window.BS_FIND&&BS_FIND.isOpen()){const s=BS_FIND._st();return {kind:"find",q:s.q,total:s.total,loaded:s.loaded,sel:s.sel,res:BS_FIND.top?BS_FIND.top(4):[]}}
+  if(mode==="details"||mode==="shot"){const g=curGame();if(!g)return null;const v=$("dVideo"),snd=!!PV&&!!PV.key&&(!!(v&&v.getAttribute("src"))||!!PV.yt);
+    return {kind:"details",id:String(g.id!=null?g.id:g.title),title:String(g.title||""),shots:svShots().slice(0,12).map(u=>thumb(u,360)),shot:mode==="shot"?SV.k:-1,sound:snd?(aSndOn()?"on":"off"):"",inspect:g.kind==="rom",fav:isGame(g)?isFav(g):null}}
+  return null};
+// the Consoles tab: every shelf with something on it, the one in view marked
+window.Shelf.bottomShelves=()=>{const out=[];shelves.forEach((s,i)=>{if(!s||s.kind==="home")return;const L=s.items||[],n=s.kind==="console"?L.filter(isGame).length:L.length;if(!n)return;
+  out.push({id:String(s.id),name:String(s.name||""),n,kind:s.kind||"",glow:(STYLE[s.id]||{}).glow||null,cur:i===sysIdx})});return out.slice(0,60)};
+function bsCtxCmd(c,a){a=a&&typeof a==="object"?a:{};const k=String(a.key||""),v=a.val;
+  if(c==="rd"){
+    if(rd.open){const n=rd.pages.length;
+      if(k==="prev"||k==="next")rdTurn(k==="next"?1:-1);else if(k==="zin")rdStep(1);else if(k==="zout")rdStep(-1);else if(k==="fit")rdZoomTo(1);
+      else if(k==="one"||k==="two")rdPages(k==="one");else if(k==="close")closeReader();
+      else if(k==="goto"){let i=Math.max(0,Math.min(n-1,(+v|0)-1));if(!rd.one&&i>0&&i%2===0)i--;if(i===rd.i)return true;rd.i=i;rdKeep();rdReset();showSpread(true);play_("page")}
+      else return false;bsCtxSoon();return true}
+    if(rdr.open){
+      if(k==="prev"||k==="next")rdrTurn(k==="next"?1:-1);else if(k==="zin"||k==="zout")rdrZoom(k==="zin"?1:-1);
+      else if(k==="fit"){if(rdr.zoom===1)return true;rdr.zoom=1;rdr.px=rdr.py=0;rdrApply();rdrShow()}else if(k==="close")libClose();
+      else if(k==="goto"&&rdr.n&&!rdr.turning){const p=Math.max(0,Math.min(rdr.n-1,(+v|0)-1)),s=!rdr.dual?p:Math.ceil(p/2);if(s===rdr.s)return true;rdr.s=s;rdr.px=rdr.py=0;rdrApply();rdrShow();play_("flip")}
+      else return false;bsCtxSoon();return true}
+    return false}
+  if(c==="find")return !!(window.BS_FIND&&BS_FIND.remote&&BS_FIND.remote(k,v));
+  if(c==="det"){
+    if(k==="shot"){const sh=svShots();if(!sh.length)return false;const n=((+v|0)%sh.length+sh.length)%sh.length;if(mode==="details")openShotView(n);else if(mode==="shot"&&n!==SV.k){SV.k=n;showShot(n);svPaint()}return true}
+    if(k==="shotClose"){svClose();return true}
+    if(k==="sound"){aSndToggle();bsCtxSoon();return true}
+    if(k==="close"){if(mode==="shot")svClose();else if(mode==="details")closeDetails();return true}
+    return false}
+  return false}
+/* (beta.12) racing through a shelf (a few moves close together): the bottom screen waits for a longer rest (0.9 s) before
+   it hears about the game, so its new case and cross-fades never start in the gap between two slides. One look: 0.38 s */
+function bsSelectSoon(){if(!window.bsPlatform||bsPlatform.os!=="android")return; /* only the Android build has a second screen: Windows keeps no timer */clearTimeout(bsSelectSoon.t);
+  const now=performance.now(),L=bsSelectSoon.at=(bsSelectSoon.at||[]).filter(t=>now-t<1500);L.push(now);
+  bsSelectSoon.t=setTimeout(()=>{const g=curGame();dispatchEvent(new CustomEvent("bs-select",{detail:{id:g?String(g.id!=null?g.id:g.title):""}}))},L.length>=3?900:380)}
 window.Shelf.bottomInfo=async g0=>{const g=g0||curGame();if(!g)return null; /* (the museum asks about the case it has chosen) */
   const sh=shelfFor(g)||{},st=stOf(g),i=g.info||{},h=histOf(g),a=g.art||{},game=isGame(g),r=game?raFor(g):null,md=MEDIA[sh.id]||{};
   let front=a.front||a.icon||null;if(!front){try{front=await Covers.frontAsync(st,g)}catch{front=null}} // the cover the shelf made up for it (encoded off the main thread, usually cached already)
   return {id:String(g.id!=null?g.id:g.title),kind:g.kind,title:g.title||"",system:{id:sh.id||"",name:sh.name||""},hue:g.hue!=null?g.hue:st.hue,
     style:{ratio:st.ratio,depth:st.depth,rc:st.rc,re:st.re,edge:st.edge,pack:st.pack||(st.rc<=.012?(st.depth<.1?"jewel":"box"):"keep") /* a moulded keep case, a CD jewel case or a printed card box (systems-extra.js presets) */,caseColor:st.caseColor,caseSide:st.caseSide,spineInk:st.spineInk,band:st.band||null,spineBand:st.spineBand||null,glow:st.glow,tint:st.tint||null},
-    media:{kind:md.kind||"disc",size:md.size||.62},
+    media:{kind:md.kind||"disc",size:md.size||.62,word:mediaWord(sh.id||"")}, /* (word, beta.12: Disc / Cartridge / UMD / Floppy disk, for the bottom screen and the handheld Art Studio) */
     art:{front:front?thumb(front,1024):null,back:a.back?thumb(a.back,1024):null,spine:a.spine?thumb(a.spine,1024):null,disc:a.disc?thumb(a.disc,768):null,full:a.full?thumb(a.full,1024):null},
     year:game?yearOf(g):null,genre:game?genreOf(g):null,dev:i.dev||null,pub:i.pub||null,players:i.players||null,rating:i.rating?+i.rating:null,
     region:g.region||null,size:fmtSize(g.sizeBytes)||null,discs:g.discs&&g.discs.length>1?g.discs.length:0,desc:String(descFor(g)||"").slice(0,1600),
@@ -4954,7 +5730,7 @@ window.Shelf.bottomMuseum=async()=>{if(mode!=="museum"||!window.Museum||!Museum.
   const s=r.sel>=0?r.boxes[r.sel]:null,game=s&&s.g._g?await window.Shelf.bottomInfo(s.g._g):null;if(game){game.sealed=s.sealed;game.artOk=!!(s.g._g.kind==="rom"&&s.g._g.file&&api.artStudio&&window.BS_STUDIO)} /* artOk (0.3.5): the companion's Box art button */
   const h=musHand();
   return {row:{id:r.id,name:r.name,i:r.row,n:r.rows,count:N,from,sel:r.sel,held:r.held,wide:!!r.wide,style:{glow:st.glow,tint:st.tint||null,ratio:st.ratio}},games,game,
-    hand:{held:!!h.held,open:!!h.open,discOut:!!h.discOut,reading:!!h.reading},room:bsRoom(),
+    hand:{held:!!h.held,open:!!h.open,discOut:!!h.discOut,reading:!!h.reading,word:h.held?heldWord(h.game):""},room:bsRoom(),
     mus:rst?{roomI:rst.roomI,wallI:rst.wallI,roomId:rst.room&&rst.room.id,gen}:null, // the current room/wall on the top screen
     hud:{row:$("musRow").textContent,title:$("musTitle").textContent,meta:$("musMeta").textContent,sealed:!!(c&&c.sealed)}}};
 // The Room menu's looks for the bottom screen's room buttons: the lighting scenes, walls, floor, shelves and the gallery
@@ -4984,7 +5760,8 @@ window.Shelf.bottomShortcut=key=>{if(!ANDROID)return false;const k=String(key||"
     if(si===sysIdx)go(gi);else{closeDetails(true);sysIdx=si;sel=gi;flipped=false;spin=0;spinT=0;build();tuneTo(cur());raShelfLoad();preloadModel();save()} /* (another shelf: straight there, as the museum's Play does) */
     bsSelectSoon();return true}
   return false};
-window.Shelf.bottomCmd=(c,arg)=>{if(qm.open&&c!=="menu")qmClose(true);
+window.Shelf.bottomCmd=(c,arg)=>{if(c==="rd"||c==="find"||c==="det")return bsCtxCmd(c,arg); /* (beta.12) the companions: the reader (a guide is read in the museum too), Find a game, Details */
+  if(qm.open&&c!=="menu")qmClose(true);
   if(mode==="museum"){if(Museum.wake)Museum.wake(); /* the museum companion's touches: choose a case on this row, unwrap it, play it (an idle handheld museum wakes for them) */
     if(c==="mpick"){const a=typeof arg==="object"&&arg?arg:{i:arg};return Museum.pickCol&&Museum.pickCol(+a.i,a.gen==null?null:+a.gen)}
     if(c==="unwrap"){const a=typeof arg==="object"&&arg?arg:{i:arg};const ok=Museum.unwrapCol&&Museum.unwrapCol(+a.i,a.gen==null?null:+a.gen);if(ok){rumble(.6,.8,260);renderMusHints()}return ok}
@@ -5006,6 +5783,7 @@ window.Shelf.bottomCmd=(c,arg)=>{if(qm.open&&c!=="menu")qmClose(true);
       if(!ok&&Museum.setPaused)Museum.setPaused(false,"studio");return ok}
     if(c!=="menu")return} /* the shelf's own buttons (favourite, details…) would act on the shelf hidden behind the museum */ /* a finger on the bottom screen means "do this": the quick menu shouldn't stay open over a shelf moving behind it */
   const browsing=mode==="browse"||mode==="details";
+  if(c==="sys"){const id=arg&&typeof arg==="object"?String(arg.key||""):"";return !!id&&window.Shelf.bottomShortcut("shelf:"+id)} /* (beta.12) the Consoles tab */
   if(c==="play"){if(browsing)play();return}
   if(c==="fav")return toggleFav();
   if(c==="details"){if(mode==="details")closeDetails();else openDetails();return}
@@ -5026,7 +5804,31 @@ window.Shelf.bottomCmd=(c,arg)=>{if(qm.open&&c!=="menu")qmClose(true);
   if(c==="settings"){if(mode==="setup")return;if(mode==="inspect")closeInspect();play_("panel");Setup.open({});return}
   if(c==="menu"){window.Shelf.homeButton();return}};
 window.Shelf._musPlay=()=>{const c=window.Museum&&Museum.current();if(mode==="museum"&&c&&c.game)museumPlay(c.game)}; // test hook: play the case in view
-window.Shelf.quickMenu=()=>qmOpen();window.Shelf._qs=()=>({g:(curGame()||{}).title,open:qm.open,r:qm.r,id:qm.rows[qm.r]&&qm.rows[qm.r].r.id,sub:qm.sub,sr:qm.sr,sc:qm.sc,ac:qm.ac,f:(()=>{const f=qsFocusEl();return f&&(f.dataset.v||f.dataset.k||f.className)})(),theme:themeId(),ov:themeOverride,bg:bgMode(),bgo:bgOverride,vol:curVol(),sort:sortBy,mode});window.Shelf._isp=()=>({rx:isp.rx,ry:isp.ry,tx:isp.tx,ty:isp.ty,tz:isp.tz,state:isp.state});window.Shelf._pickBuild=pickBuild; /* test hook: the Switch 2 build chooser */ // test hook: Inspect's pose (the device test checks the stick turn speed)
+window.Shelf.quickMenu=()=>qmOpen();window.Shelf._qs=()=>({g:(curGame()||{}).title,open:qm.open,r:qm.r,id:qm.rows[qm.r]&&qm.rows[qm.r].r.id,sub:qm.sub,sr:qm.sr,sc:qm.sc,ac:qm.ac,f:(()=>{const f=qsFocusEl();return f&&(f.dataset.v||f.dataset.k||f.className)})(),theme:themeId(),ov:themeOverride,bg:bgMode(),bgo:bgOverride,vol:curVol(),sort:sortBy,mode});window.Shelf._artOf=()=>{const g=curGame();return g?{file:g.file,art:Object.assign({},g.art||{})}:null};window.Shelf._isp=()=>({rx:isp.rx,ry:isp.ry,tx:isp.tx,ty:isp.ty,tz:isp.tz,state:isp.state});window.Shelf._pickBuild=pickBuild; /* test hook: the Switch 2 build chooser */ // test hook: Inspect's pose (the device test checks the stick turn speed)
+/* (beta.14) the Themes page and Make a theme (themes-page.js): every theme with its name and its backdrop for the game in
+   front, a few covers from this shelf for the preview's cases, and "use this one" (through Settings' own copy of the
+   config while Settings is open, so its next save keeps it) */
+window.Shelf._themes={
+  list:()=>Object.keys(THEMES).map(id=>({id,name:THEMES[id].name,custom:THEMES[id].custom?{...THEMES[id].custom,_im:undefined}:null})),
+  tint:id=>{const g=curGame()||{hue:220},t=THEMES[id];if(!t)return "";try{return t.tint(shelfHue(g),g,shelfPos())}catch{return ""}},
+  hue:()=>{const g=curGame();return g?Math.round(shelfHue(g)):220},
+  current:()=>{const t=cfgInfo&&cfgInfo.config.ui.theme;return THEMES[t]?t:themeId()},
+  shelf:()=>{const s=cur();return s?{id:s.id,name:s.name}:null},
+  art:()=>{const g=curGame();if(!g||!isGame(g))return null;let front="";try{front=thumb(frontUrl(g),420)}catch{}return {title:g.title,front,wide:(g.info&&g.info.bg)||(g.art&&g.art.hero)||""}},
+  covers:n=>{const s=cur(),L=(s&&s.items||[]).filter(isGame),g=curGame(),i=Math.max(0,L.indexOf(g)),k=n||3,out=[];
+    for(let j=i-k;j<=i+k;j++){const x=L[j];let u="";if(x)try{u=thumb(frontUrl(x),300)}catch{}out.push(u)}return out},
+  use:id=>{if(!THEMES[id])return false;if(window.Settings&&Settings.isOpen&&Settings.isOpen()&&Settings.setTheme){Settings.setTheme(id);return true}
+    if(!cfgInfo)return false;cfgInfo.config.ui.theme=id;themeOverride=null;applyTheme();updateBg();qmSave();if(qm.open)qsSoft();return true},
+  reload:()=>loadCustomThemes(),
+  // the quick menu's sound and music choices (Make a theme → Sound & more offers the same), and a theme pack's own: its
+  // sounds and music put on with it. TODO (sounds helper): new sound packs / songs show here as soon as QM_SOUNDS / QM_MUSIC list them
+  sounds:()=>({sounds:QM_SOUNDS.slice(),music:QM_MUSIC.slice(),sound:qsSndNow(qsUi()),musicNow:mmPick()}),
+  ui:(k,v)=>{if(!cfgInfo)return;cfgInfo.config.ui[k]=v;if(window.Settings&&Settings.isOpen&&Settings.isOpen()&&Settings.setUi)Settings.setUi(k,v);else qmSave()},
+  pack:o=>{if(!cfgInfo||!o)return;const ui=cfgInfo.config.ui,S=!!(window.Settings&&Settings.isOpen&&Settings.isOpen()&&Settings.setUi);
+    if(o.sound){if(o.sound==="off"){ui.sound=false;soundOn=false;if(window.Sound)Sound.set({enabled:false});if(S)Settings.setUi("sound",false)}
+      else if(QM_SOUNDS.some(x=>x[0]===o.sound)){ui.sound=true;soundOn=true;ui.soundTheme=o.sound;if(window.Sound)Sound.set({enabled:true,theme:o.sound});if(S){Settings.setUi("sound",true);Settings.setUi("soundTheme",o.sound)}}musTvVol()}
+    if(o.music&&QM_MUSIC.some(x=>x[0]===o.music)){ui.music=o.music;mmTrack=null;ambient(mmWant);if(S)Settings.setUi("music",o.music)}
+    if(!S)qmSave()}};
 window.Shelf._booklet=()=>makeBooklet(curGame());window.Shelf._rd=()=>({open:rd.open,making:rd.making,for:rd.bookletFor,state:isp.state,g:curGame()&&curGame().id});window.Shelf.customizeStep=d=>custStep(d);
 
 addEventListener("blur",()=>document.body.classList.add("idle-bg"));addEventListener("focus",()=>document.body.classList.remove("idle-bg"));

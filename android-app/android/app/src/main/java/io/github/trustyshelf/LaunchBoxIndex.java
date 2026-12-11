@@ -270,6 +270,7 @@ final class LaunchBoxIndex {
             StringBuilder sb = new StringBuilder(1 << 21);
             int n;
             while ((n = r.read(buf)) > 0) {
+                TrustyShelfNativePlugin.stepAside(); // (beta.12) the 500 MB read waits while a game started from (T)rustyShelf runs
                 check();
                 sb.append(buf, 0, n);
                 int pos = 0;

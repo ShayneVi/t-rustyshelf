@@ -16,7 +16,7 @@ try {
   const b = path.join(tmp, 'b.json'); run(b, { SS_DEV_ID: 'only-one' });
   check('without both secrets nothing is written', !fs.existsSync(b));
   const ss = fs.readFileSync(path.join(ROOT, 'main', 'screenscraper.js'), 'utf8');
-  check('main/screenscraper.js reads main/ss-dev.json', /require\('\.\/ss-dev\.json'\)/.test(ss));
+  check('main/screenscraper.js reads main/ss-dev.json', /require\('\.\/ss-dev\.json'\)|path\.join\(__dirname, 'ss-dev\.json'\)/.test(ss));
   const ign = execFileSync('git', ['-C', ROOT, 'check-ignore', 'main/ss-dev.json', 'android-app/android/app/src/main/assets/ss-dev.json'], { encoding: 'utf8' });
   check('neither login file can go into git', /main\/ss-dev\.json/.test(ign) && /assets\/ss-dev\.json/.test(ign), ign);
   const wf = f => fs.readFileSync(path.join(ROOT, '.github', 'workflows', f), 'utf8'), b2 = wf('build.yml');

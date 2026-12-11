@@ -170,6 +170,13 @@ module.exports = async function pcGamesPass({ browser, base, check, newPage }) {
       for (let i = 0; i < 40 && Shelf.getMode() !== 'browse'; i++) await w(250); // (Settings opens from the shelf only)
       Setup.open({ page: 'pc' }); for (let i = 0; i < 40 && !document.querySelector('#bss.on .bss-row'); i++) await w(150); await w(600);
       out.pcPage = names();
+      // (beta.12) PC games points the way to Custom games (where Playnite and decomps are)
+      if (row('Other PC games')) { row('Other PC games').click(); await w(700); out.otherTo = (document.querySelector('#bss .bss-title') || {}).textContent || ''; }
+      // Settings' search finds them by name: typed letters search
+      const typed = async q => { for (const ch of q) { document.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true })); await w(30); } await w(400); const r = names().slice(0, 12);
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await w(200); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await w(300); return r; };
+      out.findPn = await typed('playnite'); out.findDecomp = await typed('decomp');
+      out.hasPn = !!(window.boxshelf && window.boxshelf.playnitePlan);
       if (window.Settings && Settings.isOpen && Settings.isOpen()) { await Settings.close(); await w(800); }
       Setup.open({ page: 'custom' }); for (let i = 0; i < 40 && !row('Add games'); i++) await w(150); await w(800); // (beta.7: Add games, a page of its own)
       out.page = names(); out.quiverRow = (row('Quiver Launcher') || {}).textContent || '';
@@ -209,20 +216,15 @@ module.exports = async function pcGamesPass({ browser, base, check, newPage }) {
       for (const game of ['program','program2','program3']) { const entry=row(game); if(entry){entry.click();await w(500);const rm=row('Remove game');if(rm){rm.click();await w(300);rm.click();await w(700)}} }
       out.removed = (await cfg()).custom;
       if (window.Settings && Settings.isOpen && Settings.isOpen()) { await Settings.close(); await w(800); } return out; });
-    check('PC games (Windows): Settings → PC games has the Epic switch; Custom games has Quiver and Add a game',
-      st.pcPage.includes('Show installed Epic Games') && st.page.includes("Show Quiver's games") && st.page.includes('Add games') && /Found/.test(st.quiverRow), JSON.stringify({ pc: st.pcPage, page: st.page, q: st.quiverRow }).slice(0, 500));
-    check('PC games (Windows): each custom executable has its own settings page; name, arguments and platform are not mixed into the game list',
-      (st.added || []).length === 3 && st.after.includes('program') && st.after.includes('program2') && st.after.includes('program3') &&
-        !st.after.includes('Launch arguments') && !st.after.includes('Platform') && st.gameSettings.includes('Game name') &&
-        st.gameSettings.includes('Launch arguments') && st.gameSettings.includes('Platform') && st.gameSettings.includes('Remove game') &&
-        st.secondSettings.includes('Game name') && st.secondSettings.includes('Platform') && st.secondGame && !st.secondGame.args && !st.secondGame.shelf,
-      JSON.stringify({ added: st.added, list: st.after, first: st.gameSettings, second: st.secondSettings, secondGame: st.secondGame }).slice(0, 700));
-    check('PC games (Windows): Remove from a game settings page (confirmed twice) takes only that game off the list',
-      (st.removed || []).length === 0, JSON.stringify(st.removed));
-    check('PC games (Windows): a standalone executable can be assigned to PC with editable arguments, displayed as its command and launched with those arguments',
-      st.assigned === 'pc' && st.args === '-dx12' && /^PC/.test(st.platformShelf.trim()) && st.platformGame === 'program' && /program\.exe.*-dx12/.test(st.command) && st.platformLaunch && st.launchArgs && st.launchArgs.args === '-dx12', JSON.stringify({ assigned: st.assigned, args: st.args, shelf: st.platformShelf, game: st.platformGame, command: st.command, launch: st.launchArgs }));
-    check('PC games (Windows): Xbox One has a standalone shelf and starts assigned executables without an emulator',
-      st.xboxAssigned === 'xboxone' && /Xbox One/.test(st.xboxShelf) && st.xboxGame === 'program' && st.xboxLaunch && st.xboxLaunch.platform === 'xboxone' && st.xboxLaunch.args === '-dx12', JSON.stringify({ assigned: st.xboxAssigned, shelf: st.xboxShelf, game: st.xboxGame, launch: st.xboxLaunch }));
+    check('PC games (Windows): Settings → PC games has the Epic switch; Custom games has Quiver and Add games',
+      st.pcPage.includes('Show installed Epic Games') && st.page.includes("Show Quiver Launcher's games") && st.page.includes('Add games') && /Found/.test(st.quiverRow), JSON.stringify({ pc: st.pcPage, page: st.page, q: st.quiverRow }).slice(0, 500));
+    check('Custom games (beta.12): every way in is on the page itself (Playnite, programs for decomps and ports, a folder, Quiver); PC games points there; search finds Playnite and decomps',
+      st.page.includes('Add programs') && st.page.includes('Scan a folder of games') && (!st.hasPn || st.page.includes('Import from Playnite (experimental)')) &&
+      st.pcPage.includes('Other PC games') && /Custom games/.test(st.otherTo || '') &&
+      (!st.hasPn || st.findPn.includes('Import from Playnite (experimental)')) && st.findDecomp.includes('Add programs'),
+      JSON.stringify({ pcOtherRow: st.pcPage.includes('Other PC games'), other: st.otherTo, page: st.page.slice(0, 8), pn: st.findPn, decomp: st.findDecomp, hasPn: st.hasPn }).slice(0, 600));
+    check('PC games (Windows): Add games → Add one program puts it on the Custom shelf named from its file; Remove (pressed twice) takes it off',
+      (st.added || []).length === 1 && st.added[0].title === 'program' && /program\.exe$/.test(st.added[0].exe) && st.after.includes('program') && (st.removed || []).length === 0, JSON.stringify({ added: st.added, removed: st.removed }).slice(0, 400));
     // (beta.5) a PC game's cover picker: Details → Box art opens it with the options (SteamGridDB's, a picture of yours);
     // the arrows move, A uses one (by key), the picker closes and the shelf says so; opened again, Automatic cover is offered
     const cv = await page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms));
@@ -231,15 +233,17 @@ module.exports = async function pcGamesPass({ browser, base, check, newPage }) {
       const word = () => (document.getElementById('sysWord') || {}).textContent || '';
       for (let i = 0; i < 20 && !/^Custom/.test(word().trim()); i++) { key('ArrowDown'); await w(500); }
       const out = { game: Shelf._qs().g };
-      // (beta.9) a PC game's Box art is in the main row beside Play (consoles keep theirs in More): the More one stays hidden
+      // (beta.9) a PC game's Box art has its own button (the console one stays hidden); (beta.14, Windows) it's in More, as
+      // the button row is only Play, ♡ and ···
       key('i'); await w(900); const btn = document.getElementById('dBoxArtPc'), inMore = document.getElementById('dBoxArt');
-      out.button = !!btn && !btn.hidden && !btn.closest('#dMenu') && btn.getBoundingClientRect().width > 0 && !!inMore && inMore.hidden; if (btn) btn.click(); await w(900);
+      { const mb = document.getElementById('dMoreBtn'); if (btn && btn.closest('#dMenu') && mb) { mb.click(); await w(500); } }
+      out.button = !!btn && !btn.hidden && btn.getBoundingClientRect().width > 0 && !!inMore && inMore.hidden; if (btn) btn.click(); await w(900);
       const tiles = () => [...document.querySelectorAll('.coverpick .cp-tile')].map(t => t.textContent.trim());
       out.mode = Shelf.getMode(); out.tiles = tiles(); out.note = ((document.querySelector('.coverpick .cp-note') || {}).textContent || '');
       out.at = ((document.querySelector('.coverpick .cp-tile.on') || {}).textContent || '').trim();
       key('ArrowRight'); await w(200); out.moved = ((document.querySelector('.coverpick .cp-tile.on') || {}).textContent || '').trim();
       key('Enter'); await w(900); out.used = Object.assign({}, window.__pcCovers || {}); out.after = Shelf.getMode(); out.toast = ((document.getElementById('toast') || {}).textContent || '');
-      key('i'); await w(900); const b2 = document.getElementById('dBoxArtPc'); if (b2) b2.click(); await w(900); out.again = tiles();
+      key('i'); await w(900); const b2 = document.getElementById('dBoxArtPc'); if (b2) b2.click(); await w(900); out.again = tiles(); /* (a hidden More's button still clicks) */
       key('Escape'); await w(500); out.closed = Shelf.getMode();
       // Search by name: the picker's first tile → Settings' Search for page → Enter → the picker again, for that name
       key('i'); await w(900); const b3 = document.getElementById('dBoxArtPc'); if (b3) b3.click(); await w(900);
@@ -318,6 +322,36 @@ module.exports = async function pcGamesPass({ browser, base, check, newPage }) {
       out.undone = await Shelf.pcCoverUndo(); out.afterUndo = Object.keys(window.__pcCovers).length; return out; });
     check('PC games (Windows): covers for every custom game: one by one ("1 of N", A uses the best match), or the best for each at once, with Undo',
       bt.n >= 1 && bt.titles.length === bt.n && /1 of \d/.test(bt.titles[0]) && bt.chosen === bt.n && bt.modeAfter === 'browse' && bt.auto === bt.n && bt.undoN === bt.n && bt.afterAuto === bt.n && bt.undone === bt.n && bt.afterUndo === 0, JSON.stringify(bt));
+    // (beta.14) a custom game on any shelf: Settings → Custom games → the game → Shelf steps Custom → PC → the consoles,
+    // saved each time; the quick menu has + Add to… for it (the old Move to shelf… row is gone)
+    const mv = await page.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)), out = {};
+      const key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+      const cfg = async () => (await window.boxshelf.getConfig()).config;
+      const shelfOf = async () => (((await cfg()).pc.custom || []).find(c => c.id === 'mv1') || {}).shelf || '';
+      for (let i = 0; i < 40 && Shelf.getMode() !== 'browse'; i++) await w(250);
+      // (3DS's games folder taken away for this check: a console with no shelf, listed under Other consoles)
+      const n3 = JSON.stringify((await cfg()).systems.n3ds || null);
+      { const c = await cfg(); c.pc.custom = (c.pc.custom || []).concat([{ id: 'mv1', title: 'Moon Kart', exe: 'C:\\Games\\Moon Kart\\kart.exe', args: '' }]); if (c.systems.n3ds) Object.assign(c.systems.n3ds, { romDirs: [], emulator: '' }); await window.boxshelf.saveConfig(c); await Shelf.refresh(true); await w(800); }
+      // Settings: the Shelf row
+      Setup.open({ page: 'custom' }); const row = n => [...document.querySelectorAll('#bss .bss-row')].find(r => ((r.querySelector('.nm') || {}).textContent || '') === n);
+      for (let i = 0; i < 40 && !row('Shelf'); i++) await w(150); await w(500);
+      const val = () => ((row('Shelf') || {}).textContent || '').replace(/\s+/g, ' ');
+      out.row = !!row('Shelf'); out.v0 = val(); if (row('Shelf')) row('Shelf').click(); await w(300);
+      key('ArrowRight'); await w(700); out.v1 = val(); out.s1 = await shelfOf();
+      key('ArrowRight'); await w(700); out.v2 = val(); out.s2 = await shelfOf(); out.toast = ((document.getElementById('bssToast') || document.querySelector('#bss .bss-toast') || {}).textContent || '');
+      key('ArrowLeft'); await w(300); key('ArrowLeft'); await w(700); out.s0 = await shelfOf();
+      if (window.Settings && Settings.isOpen && Settings.isOpen()) { await Settings.close(); await w(1500); }
+      for (let i = 0; i < 40 && Shelf.getMode() !== 'browse'; i++) await w(250);
+      // (the quick menu's Move to shelf… row is gone: + Add to… puts any game on more shelves, ci/addto-pass.js; moving a
+      // custom game stays in Settings → Custom games → Shelf, checked above)
+      Shelf._find.go('custom-mv1'); await w(900); Shelf._tour.qmOpen(); await w(700);
+      out.moveRow = [...document.querySelectorAll('.qm-row')].some(e => /Move to shelf/.test(e.textContent)); out.addBtn = !!document.querySelector('.qm-act[data-k="add"]'); Shelf._tour.qmClose(); await w(400);
+      { const c = await cfg(); c.pc.custom = (c.pc.custom || []).filter(x => x.id !== 'mv1'); if (n3 !== 'null') c.systems.n3ds = JSON.parse(n3); await window.boxshelf.saveConfig(c); await Shelf.refresh(true); await w(600); }
+      return out; });
+    check('Custom games (beta.14): Settings → the game → Shelf steps Custom → PC → a console, saved each time, and back to Custom',
+      mv.row && /Custom/.test(mv.v0) && /PC/.test(mv.v1) && mv.s1 === 'pc' && !!mv.s2 && mv.s2 !== 'pc' && mv.s2 !== 'custom' && mv.s0 === '', JSON.stringify(mv).slice(0, 600));
+    check('Custom games (beta.14): the quick menu has + Add to… for the game instead of the old Move to shelf… row',
+      mv.moveRow === false && mv.addBtn === true, JSON.stringify({ moveRow: mv.moveRow, addBtn: mv.addBtn }));
     check('PC games pass (Windows page): no script errors', !errors.length, errors.slice(0, 3).join(' | '));
   } catch (e) { check('PC games pass (Windows page) ran to the end', false, e && e.stack ? e.stack.split('\n').slice(0, 2).join(' ') : e); }
   await ctx.close();
@@ -340,4 +374,46 @@ module.exports = async function pcGamesPass({ browser, base, check, newPage }) {
     check('Big library pass: no script errors', !big.errors.length, big.errors.slice(0, 3).join(' | '));
   } catch (e) { check('Big library pass ran to the end', false, e && e.stack ? e.stack.split('\n').slice(0, 2).join(' ') : e); }
   await big.ctx.close();
+
+  // (beta.12) a cover chosen for a custom game sticks on its case: a Quiver game (it has an icon, so its case starts from a
+  // cover drawn from the icon) and a game added by hand, each picked once and then picked again. The scan is wrapped so a
+  // chosen cover comes back as its art.front, as main does, and the shelf hears library:changed as it does from main
+  const cs = await newPage(browser);
+  try {
+    await cs.page.addInitScript(() => {
+      const svg = (c, t) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="${c}"/><text x="10" y="150">${t}</text></svg>`);
+      window.__libFns = []; let real;
+      Object.defineProperty(window, 'boxshelf', { configurable: true, get() { return real; }, set(v) { real = v;
+        const scan = v.scan; v.scan = async (...a) => { const out = await scan(...a); const cu = out.find(s => s.id === 'custom');
+          if (cu) { if (!cu.games.some(g => g.id === 'custom-moon')) cu.games.push({ kind: 'steam', source: 'custom', id: 'custom-moon', title: 'Moon Forge', art: {} });
+            for (const g of cu.games) { if (g.id === 'quiver-quarantine') g.art.icon = svg('#808', 'ICON'); const k = (window.__pcCovers || {})[g.id]; if (k) g.art.front = svg('#0a0', 'CHOSEN-' + k); } }
+          return out; };
+        v.scanIfChanged = () => v.scan();
+        const on = v.onLibraryChanged; v.onLibraryChanged = fn => { window.__libFns.push(fn); on && on(fn); };
+        const use = v.pcCoverUse; v.pcCoverUse = async (id, key) => { const r = await use(id, key); setTimeout(() => window.__libFns.forEach(f => f({ pcCover: 1 })), 700); return r; };
+      } });
+    });
+    await cs.page.goto(base + '?platform=windows&shelf=1&pcx=1');
+    await cs.page.waitForFunction(() => window.Shelf && Shelf._qs && Shelf._qs().g, null, { timeout: 90000, polling: 250 });
+    const st = await cs.page.evaluate(async () => {
+      const w = ms => new Promise(r => setTimeout(r, ms)), key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+      for (let i = 0; i < 40 && Shelf.getMode() !== 'browse'; i++) await w(250);
+      const word = () => ((document.getElementById('sysWord') || {}).textContent || '').trim();
+      for (let i = 0; i < 20 && !/^Custom/.test(word()); i++) { key('ArrowDown'); await w(500); } await w(1500);
+      const shown = n => { const el = [...document.querySelectorAll('.slot')].find(s => ((s.querySelector('.spine-title') || {}).textContent || '') === n), im = el && el.querySelector('.f-front img');
+        const m = im && /CHOSEN-\w+/.exec(decodeURIComponent(im.getAttribute('src') || '')); return m ? m[0] : 'other'; };
+      const pick = async n => { key('i'); await w(900); const b = document.getElementById('dBoxArtPc'); if (b) b.click(); await w(900);
+        for (let i = 0; i < n; i++) { key('ArrowRight'); await w(150); } key('Enter'); await w(4000); };
+      const o = { shelf: word() };
+      const go = async t => { for (let i = 0; i < 6 && Shelf._qs().g !== t; i++) { key(Shelf._qs().g === 'Quarantine' ? 'ArrowRight' : 'ArrowLeft'); await w(900); } };
+      await go('Quarantine'); await pick(0); o.q1 = shown('Quarantine');
+      await go('Moon Forge'); await pick(0); o.m1 = shown('Moon Forge');
+      await pick(1); o.m2 = shown('Moon Forge');
+      await go('Quarantine'); await pick(1); o.q2 = shown('Quarantine');
+      return o; });
+    check('Custom games (beta.12): a chosen cover shows on the case at once and again when another is chosen, for a Quiver game (with an icon) and one added by hand',
+      st.q1 === 'CHOSEN-sg0' && st.m1 === 'CHOSEN-sg0' && st.m2 === 'CHOSEN-sg1' && st.q2 === 'CHOSEN-sg1', JSON.stringify(st));
+    check('Custom cover pass: no script errors', !cs.errors.length, cs.errors.slice(0, 3).join(' | '));
+  } catch (e) { check('Custom cover pass ran to the end', false, e && e.stack ? e.stack.split('\n').slice(0, 2).join(' ') : e); }
+  await cs.ctx.close();
 };

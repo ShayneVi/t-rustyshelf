@@ -7,13 +7,14 @@ const call = (name, arg) => ipcRenderer.invoke(name, arg).then(r => { if (!r.ok)
 
 contextBridge.exposeInMainWorld('trustyshelf', {
   // What this build can do (docs/PLATFORM-API.md). The Android build reports os 'android' and turns off what it can't do.
-  // (Linux / Steam Deck: no power menu, in-game Home menu, Windows emulator-settings fixes, start-with-Windows, Dolphin IPL
-  // setup, RetroArch auto-config or taskbar switch there yet)
+  // (Linux / Steam Deck: no in-game Home menu, Windows emulator-settings fixes, Dolphin IPL setup, RetroArch auto-config or
+  // taskbar switch there yet. beta.12: power (systemctl) and start at login (an autostart .desktop file) are on)
   platform: process.platform === 'linux'
-    ? { os: 'linux', caps: { steam: true, power: false, homeMenu: false, emuSettings: false, autostart: false, displays: true, folders: true, companionServer: true, winMode: false, dolphinIpl: false, raAutoConfig: false, winStores: false } }
+    ? { os: 'linux', caps: { steam: true, power: true, homeMenu: false, emuSettings: false, autostart: true, displays: true, folders: true, companionServer: true, winMode: false, dolphinIpl: false, raAutoConfig: false, winStores: false } }
     : { os: 'windows', caps: { steam: true, power: true, homeMenu: true, emuSettings: true, autostart: true, displays: true, folders: true, companionServer: true, winMode: true, dolphinIpl: true, raAutoConfig: true, winStores: true } },
   getConfig: () => call('config:get'),
   openExternal: url => call('app:openExternal', { url }),
+  qrCode: text => call('app:qr', { text }), // (beta.14) a QR (an SVG) for an https address: Settings › IGDB's developer console
   updateCheck: force => call('app:updateCheck', { force: !!force }), // (1.82) { current, latest, newer, url, links } or { error }
   onUpdate: cb => ipcRenderer.on('app:update', (_e, r) => cb(r)),
   onUpdateDownloading: cb => ipcRenderer.on('app:updateDownloading', (_e, r) => cb(r)),
@@ -21,6 +22,14 @@ contextBridge.exposeInMainWorld('trustyshelf', {
   onUpdateRestarting: cb => ipcRenderer.on('app:updateRestarting', (_e, r) => cb(r)),
   onUpdateFailed: cb => ipcRenderer.on('app:updateFailed', (_e, r) => cb(r)),
   relaunchApp: () => call('app:relaunch'),
+  // (beta.14) Update now (main/updateflow.js): { state: idle | downloading | unpacking | ready | installing | error, version, pct, error, support, why, selfRestart }
+  updateInfo: () => call('update:info'), updateStart: () => call('update:start'), updateCancel: () => call('update:cancel'), updateInstall: () => call('update:install'),
+  onUpdateState: fn => { const h = (_e, d) => fn(d); ipcRenderer.on('update:state', h); return () => ipcRenderer.removeListener('update:state', h); },
+  // (beta.14) the safety copy made before the last update ({ safety: { version, at, files } | null, problems }) and its Undo (restarts)
+  keepInfo: () => call('keep:info'), keepUndo: () => call('keep:undo'),
+  // (beta.14) first run: another (T)rustyShelf's setup on this PC ({ version, dataDir, lastRun } | null), its extras' size, copy it (restarts) or not
+  bringFind: () => call('bring:find'), bringSize: () => call('bring:size'), bringCopy: extras => call('bring:copy', { extras: !!extras }), bringSkip: () => call('bring:skip'), bringChoose: () => call('bring:choose'),
+  onBringProgress: fn => { const h = (_e, d) => fn(d); ipcRenderer.on('bring:progress', h); return () => ipcRenderer.removeListener('bring:progress', h); },
   restoreEmuSettings: () => call('emucfg:restore'),
   // (beta.7) Set up for me
   emuSetupStatus: (systemId) => call('emusetup:status', { systemId }), emuSetupPlan: (systemId) => call('emusetup:plan', { systemId }),
@@ -43,6 +52,11 @@ contextBridge.exposeInMainWorld('trustyshelf', {
   customThemes: () => call('customThemes:list'), // (1.76) picture themes: Custom themes\<name>\
   customThemeCreate: (file, name) => call('customThemes:create', { file, name }),
   customThemesOpen: () => call('customThemes:open'),
+  customThemeSave: o => call('customThemes:save', o), // (beta.14) Make a theme: { id?, json, files: { background, night, video, sys } }
+  customThemeRemove: id => call('customThemes:remove', { id }),
+  customThemeExport: id => call('customThemes:export', { id }), // the theme as a .zip on the Desktop
+  customThemeImport: file => call('customThemes:import', { file }),
+  customThemePreviewUrl: file => call('customThemes:previewUrl', { file }), // a picture just chosen, for Make a theme's preview
   sw2Builds: file => call('sw2:builds', { file }), // Switch 2: the Eglantine builds to choose from at Play
   sw2AddBuild: exe => call('sw2:addBuild', { exe }), // (beta.11) "+ Add another emulator" in that list
   onLaunchStatus: cb => ipcRenderer.on('launch:status', (_e, t) => cb(t)),
@@ -70,6 +84,13 @@ contextBridge.exposeInMainWorld('trustyshelf', {
   // (beta.5) a PC game's cover picker
   pcCoverOptions: (id, term) => call('pccover:options', { id, term }),
   pcCoverUse: (id, key) => call('pccover:use', { id, key }),
+  steamExit: () => call('steam:exit'), // (beta.12) closes Steam (it lets go of a controller it took over)
+  rocketFind: () => call('rocket:find'), // (beta.12, Windows) RocketLauncher
+  rocketSystems: exe => call('rocket:systems', { exe }),
+  // (beta.12) RomM
+  rommStatus: () => call('romm:status'), rommPairStart: () => call('romm:pairStart'), rommPairPoll: () => call('romm:pairPoll'),
+  rommPairCancel: () => call('romm:pairCancel'), rommPairCode: code => call('romm:pairCode', { code }), rommTest: () => call('romm:test'),
+  rommSync: () => call('romm:sync'), rommForget: () => call('romm:forget'), rommCancel: () => call('romm:cancel'),
   pcCoverOwn: id => call('pccover:own', { id }),
   pcCoverReset: id => call('pccover:reset', { id }),
   pcCoverMissing: () => call('pccover:missing'), // (beta.9) custom games with no cover chosen yet
@@ -78,7 +99,10 @@ contextBridge.exposeInMainWorld('trustyshelf', {
   setTheme: (systemId, kind, file) => call('themes:set', { systemId, kind, file }),
   removeTheme: (systemId, kind) => call('themes:remove', { systemId, kind }),
   // Customize → Find a logo: { ok, list:[{ key, source, label, licence, by, preview }], offline }
-  findLogos: systemId => call('themes:findLogos', { systemId: String(systemId || '') }),
+  findLogos: (systemId, more) => call('themes:findLogos', { systemId: String(systemId || ''), more: !!more }),
+  findLogoWeb: systemId => call('themes:findLogoWeb', { systemId: String(systemId || '') }),
+  padFallback: on => call('pads:fallback', { on: !!on }),  onPadFallbackButton: fn => ipcRenderer.on('pads:fallbackButton', (e, r) => fn(r)),
+  onLogoInstalled: fn => ipcRenderer.on('logos:installed', (e, r) => fn(r)),
   useLogo: (systemId, key) => call('themes:useLogo', { systemId: String(systemId || ''), key: String(key || '') }),
   restoreLogo: systemId => call('themes:restoreLogo', { systemId: String(systemId || '') }),
   saveConsoleFit: (systemId, patch) => call('themes:fit', { systemId, patch }),
@@ -136,9 +160,33 @@ contextBridge.exposeInMainWorld('trustyshelf', {
   artMatchSearch: (id, term) => call('art:matchSearch', { id, term }), artMatchSet: (id, name) => call('art:matchSet', { id, name }), // ((T)rustyShelf issue #2) Details → Art match
   gameInstall: (id, install) => call('game:install', { id, install }), pcStorage: () => call('pc:storage'), // Details → Installation; Settings → PC games → Storage
   gameWindow: (id, window) => call('game:window', { id, window }), // ((T)rustyShelf) a PC game's window mode
-  musicList: () => call('music:list'), openMusicFolder: () => call('music:open'), // ((T)rustyShelf) your own menu music
-  raProgress: (systemId, title, force) => call('ra:progress', { systemId, title, force }),
   pcAchievements: appid => call('pc:achievements', { appid }), // ((T)rustyShelf) a Steam game's achievements, read from Steam's own files
+  // (beta.14) Settings > Sound: sound packs, Kenney's free packs, real instruments, Your music (main/soundpacks.js)
+  soundPacks: () => call('sounds:packs'),
+  soundPackRead: (id, file) => call('sounds:read', { id, file }),
+  soundPackImport: paths => call('sounds:import', { paths }),
+  soundPackPick: kind => call('sounds:pick', { kind }),
+  soundPackUpdate: (id, patch) => call('sounds:update', { id, patch }),
+  soundPackRemove: id => call('sounds:remove', { id }),
+  soundPackExport: id => call('sounds:export', { id }),
+  soundPackFolder: id => call('sounds:openFolder', { id }),
+  onSoundPacks: fn => { const h = (_e, d) => fn(d); ipcRenderer.on('sounds:changed', h); return () => ipcRenderer.removeListener('sounds:changed', h); },
+  kenneyGet: id => call('sounds:kenney', { id }),
+  kenneyStop: () => call('sounds:kenneyStop'),
+  onKenney: fn => { const h = (_e, d) => fn(d); ipcRenderer.on('sounds:kenney', h); return () => ipcRenderer.removeListener('sounds:kenney', h); },
+  instStatus: () => call('sounds:inst'),
+  instDownload: () => call('sounds:instGet'),
+  instRemove: () => call('sounds:instRemove'),
+  instRead: (inst, midi) => call('sounds:instRead', { inst, midi }),
+  onInstProgress: fn => { const h = (_e, d) => fn(d); ipcRenderer.on('sounds:instProgress', h); return () => ipcRenderer.removeListener('sounds:instProgress', h); },
+  musicList: () => call('music:list'),
+  musicRead: file => call('music:read', { file }),
+  openMusicFolder: () => call('music:open'),
+  musicAdd: kind => call('music:add', { kind }),
+  songsFromDownloads: take => call('songs:downloads', { take: !!take }),
+  findMidiOnline: () => call('songs:findOnline'),
+  raProgress: (systemId, title, force, titleId, file) => call('ra:progress', { systemId, title, force, titleId: titleId ? String(titleId) : undefined, file: file ? String(file) : undefined }),
+  emuPopups: (kind, on) => call('emu:popups', { kind: String(kind || ''), on: on !== false }),
   raShelf: (systemId, titles) => call('ra:shelf', { systemId, titles }),
   raProfile: () => call('ra:profile'),
   raEnabled: () => call('ra:enabled'),
@@ -152,11 +200,19 @@ contextBridge.exposeInMainWorld('trustyshelf', {
   scanGameFolder: (root) => call('games:scanFolder', { root }), gameTitles: (exes) => call('games:titleFor', { exes }), gameCovers: (items) => call('games:covers', { items }),
   storeApps: () => call('pc:storeApps'), // (beta discussion 39)
   playniteFind: (dir) => call('playnite:find', { dir }), emulatorIn: (dir, systemId) => call('games:emuIn', { dir, systemId }), playnitePlan: (dir) => call('playnite:plan', { dir }),
-  previewFind: (o) => call('preview:find', o || {}), previewWarm: (list) => call('preview:warm', Array.isArray(list) ? list : []) /* (upstream beta.11) the neighbours' trailers made ahead */, previewYt: (id, rect, muted) => call('preview:yt', { id, rect, muted }), previewYtMove: (rect, show) => call('preview:ytMove', { rect, show }),
-  previewYtStop: () => call('preview:ytStop'), previewClipAudio: url => call('preview:clipAudio', { url: String(url || '') }), /* (upstream beta.12) a clip's sound for Details' box */ previewCount: () => call('preview:count'), previewClearSteam: () => call('preview:clearSteam'),
+  moreShots: (o) => call('shots:more', o || {}), // (beta.14) Details: more screenshots for a console game with fewer than 6 (main/moreshots.js)
+  moreInfo: (o) => call('info:more', o || {}), // (beta.14) Details: IGDB's info for a console game whose LaunchBox info has gaps (main/igdb.js; only with IGDB keys)
+  previewFind: (o) => call('preview:find', o || {}), previewWarm: (list) => call('preview:warm', Array.isArray(list) ? list : []),previewYt: (id, rect, muted) => call('preview:yt', { id, rect, muted }), previewYtMove: (rect, show) => call('preview:ytMove', { rect, show }),
+  trailerChoices: (o) => call('trailer:choices', o || {}), trailerSet: (o) => call('trailer:set', o || {}), /* (beta.14) Details → Change trailer */
+  previewYtStop: () => call('preview:ytStop'),previewClipAudio: url => call('preview:clipAudio', { url: String(url || '') }), /* (beta.12) a clip's sound for Details' box */ previewCount: () => call('preview:count'), previewClearSteam: () => call('preview:clearSteam'),
   onPreviewYt: (fn) => { const h = (_e, d) => fn(d); ipcRenderer.on('preview:yt', h); return () => ipcRenderer.removeListener('preview:yt', h); },
   // (beta.8) console trailers: a clip became ready; the helper's status, download and progress; clearing the clips
   onPreviewClip: (fn) => { const h = (_e, d) => fn(d); ipcRenderer.on('preview:clip', h); return () => ipcRenderer.removeListener('preview:clip', h); },
+  // (beta.12, Linux Game Mode) (T)rustyShelf's own file / folder browser instead of the desktop's dialog (renderer/picker.js)
+  onPickOpen: (fn) => { const h = (_e, d) => fn(d); ipcRenderer.on('pick:open', h); return () => ipcRenderer.removeListener('pick:open', h); },
+  pickDone: (id, p) => ipcRenderer.send('pick:done', { id: +id || 0, path: p ? String(p) : '' }),
+  fsList: (dir, o) => call('fs:list', { dir: String(dir || ''), folder: !!(o && o.folder), exts: o && Array.isArray(o.exts) ? o.exts.map(String).slice(0, 40) : [] }), fsPlaces: () => call('fs:places'),
+  onNotice: (fn) => { const h = (_e, d) => fn(String(d || '')); ipcRenderer.on('app:notice', h); return () => ipcRenderer.removeListener('app:notice', h); }, /* (beta.12) a message from main for the screen (Linux: Power refused) */
   // (beta.8) Steam Deck: where (T)rustyShelf runs ({ deck, steam, gameMode, canAdd, inSteam }) and Add (T)rustyShelf to Steam
   deckInfo: () => call('deck:info'), addToSteam: (closeSteam) => call('deck:addToSteam', { closeSteam: !!closeSteam }),
   clipStatus: () => call('ytclip:status'), clipHelper: () => call('ytclip:helper'), clipClear: () => call('ytclip:clear'),
@@ -175,17 +231,13 @@ contextBridge.exposeInMainWorld('trustyshelf', {
   setScreenMode: mode => call('seamless:screenMode', { mode: String(mode || '') }), // (beta.12) Seamless play: 'full' | 'window'
   watchCancel: () => call('seamless:cancel'), // (beta.12) B before a watched Steam / store game showed up: { cancelled }
   onWatchGaveUp: fn => ipcRenderer.on('run:watchGaveUp', () => fn()), // (beta.12) it never showed up: the old "Running through" note
-  // (upstream beta.12) RomM
-  rommStatus: () => call('romm:status'), rommPairStart: () => call('romm:pairStart'), rommPairPoll: () => call('romm:pairPoll'),
-  rommPairCancel: () => call('romm:pairCancel'), rommPairCode: code => call('romm:pairCode', { code }), rommTest: () => call('romm:test'),
-  rommSync: () => call('romm:sync'), rommForget: () => call('romm:forget'), rommCancel: () => call('romm:cancel'),
-  gameStatus: (id, status) => call('game:status', { id, status }), // (upstream beta.12) Details → Your play → Status
   winMode: mode => call('app:winMode', { mode: String(mode || '') }), // the smoothness test: 'full' | 'max' | 'half'
   quit: why => call('app:quit', { why: typeof why === 'string' ? why : '' }),
   power: kind => call('app:power', kind),
   onUiScale: fn => ipcRenderer.on('ui:scale', (e, d) => fn(d)),
   chooseArt: id => call('art:choose', { id }),
   gameEmulator: id => call('game:emulator', { id }),
+  gameStatus: (id, status) => call('game:status', { id, status }), // (beta.12) Details → Your play → Status
   onWiimote: fn => ipcRenderer.on('wiimote', (e, d) => fn(d)), // the Wii remote: { x, y, seen, b, hold } / { on }
   wmRumble: ms => ipcRenderer.send('wm:rumble', ms),
   padsPresent: () => call('pads:present'), padFeed: on => call('pad:feed', { on: !!on }), // ((T)rustyShelf) a PlayStation pad the shelf gets nothing from: read it directly // the real controllers plugged in: [{ vendor, product, style }]
@@ -196,7 +248,7 @@ contextBridge.exposeInMainWorld('trustyshelf', {
   // Settings (1.55)
   listDisplays: () => call('display:list'),
   moveToDisplay: id => call('display:move', { id: String(id == null ? '' : id) }),
-  backupSettings: () => call('settings:backup'),
+  backupSettings: o => call('settings:backup', { keys: !!(o && o.keys) }), // (beta.14) keys: include keys and passwords
   restoreSettings: () => call('settings:restore'),
   reportProblem: () => call('app:reportProblem'),
   exportData: dest => call('data:export', { dest }), importData: src => call('data:import', { src }), // ((T)rustyShelf) Export / Import everything

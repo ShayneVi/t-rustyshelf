@@ -51,19 +51,22 @@ function defaults() {
     // (beta.7) Set up for me (main/emusetup.js): auto = the first run sets up emulators that look new; graphics = the preset
     // (auto: picked for this PC); resume = RetroArch carries on where you left off; pending = emulators to set up at their
     // next launch (not opened yet when setup ran: their settings file comes with the first run)
-    emuSetup: { auto: true, graphics: 'auto', resume: false, pending: [] },
+    emuSetup: { auto: true, graphics: 'auto', resume: false, shape: 'auto', sharp: false, crt: false, pending: [] },
     apps,
     ra: { user: '', key: '', enabled: true },
+    // (beta.12, Windows) RocketLauncher (main/rocket.js): its program, which consoles start through it (off · all · some:
+    // the consoles whose systems.<id>.viaRocket is on) and the front end name it's told (-p; '' leaves -p out)
+    rocket: { exe: '', mode: 'off', frontend: '' },
     // autoCovers / autoManuals: downloads from the Internet are opt-in for new installs; load() keeps them on for a config
     // saved before the keys existed, so nothing changes for people already using (T)rustyShelf
-    // (upstream beta.12) RomM (main/romm.js): the server's address, its HTTPS check skipped for a home server's own certificate,
+    // (beta.12) RomM (main/romm.js): the server's address, its HTTPS check skipped for a home server's own certificate,
     // and whether games not on this device show (with a cloud badge). Its sign-in token is keys.rommToken (kept by main)
     romm: { server: '', skipTls: false, cloud: true },
-    keys: { fanart: '', steamgriddb: '', ssUser: '', ssPass: '', ssDevId: '', ssDevPass: '', rommToken: '', rommTokenServer: '' }, // Settings → Accounts & services: personal API keys, kept encrypted on disk (steamgriddb: Art Studio posters; ss*: the ScreenScraper sign-in, 1.71)
+    keys: { fanart: '', steamgriddb: '', ssUser: '', ssPass: '', ssDevId: '', ssDevPass: '', rommToken: '', rommTokenServer: '', igdbId: '', igdbSecret: '' }, /* (beta.14: igdb*: a Twitch developer app's Client ID and Secret, for IGDB's screenshots) */ // Settings → Accounts & services: personal API keys, kept encrypted on disk (steamgriddb: Art Studio posters; ss*: the ScreenScraper sign-in, 1.71)
     // Art Studio: styles = per console shelf style (a console without one follows defaultArtStyle(ui), i.e. the old Box art
     // region / Prefer HD settings, so nothing changes until a style is chosen); locks = per game parts auto-fetch never touches
     art: { styles: {}, locks: {} },
-    ui: { sound: true, startFullscreen: true, buttons: 'auto', performance: 'auto', quitCombo: true, quitComboKeys: 'l3+r3', soundTheme: 'aero', volume: .7, language: 'en', discordPresence: false, discordAppId: '', ambient: false, ambientLevel: .02, music: 'off', musicLevel: .4, rumble: true, soundRev: 4, autoCovers: false, autoManuals: false, artLibrary: '', attract: true, attractMinutes: 3, shuffleAll: true, favorites: [], collections: [], background: 'blur', theme: 'spectrum', sort: 'az', filter: 'all', museumLight: 'gallery', homeMenu: true, homeLayout: 'side', showSize: true, hideTaskbar: true, uiScale: 1, previews: 'off', previewSound: false, previewYoutube: true, previewClips: true, previewDirs: [], previewDelay: 1.5, previewHint: false, clipHint: false, deckHint: false, lastSeenVersion: '', autoHideHints: false, allShelf: false, customSort: {}, boxScale: 1, shelfScale: {}, gameScale: {}, // (beta.7) video previews; lastSeenVersion: the version whose What's new was shown: off / details / shelf (Details and behind the shelf); the first run asks
+    ui: { sound: true, startFullscreen: true, buttons: 'auto', performance: 'auto', quitCombo: true, quitComboKeys: 'l3+r3', soundTheme: 'aero', volume: .7, language: 'en', discordPresence: false, discordAppId: '', ambient: false, ambientLevel: .02, music: 'off', musicLevel: .4, rumble: true, soundRev: 4, autoCovers: false, autoManuals: false, artLibrary: '', attract: true, attractMinutes: 3, attractPace: 'normal', attractWander: true,shuffleAll: true, favorites: [], collections: [], background: 'blur', theme: 'spectrum', sort: 'az', filter: 'all', museumLight: 'gallery', homeMenu: true, homeLayout: 'side', showSize: true, hideTaskbar: true, seamless: true, screenMode: '', windowBounds: null, uiScale: 1, previews: 'off', previewSound: false, previewYoutube: true, previewClips: true, previewDirs: [], previewDelay: 5, previewDelay5: false, previewHint: false, clipHint: false, deckHint: false, leaveHint: false, lastSeenVersion: '', autoHideHints: false, allShelf: false, customSort: {}, boxScale: 1, shelfScale: {}, gameScale: {}, // (beta.7) video previews; lastSeenVersion: the version whose What's new was shown: off / details / shelf (Details and behind the shelf); the first run asks
       // 1.55 Settings
       updateCheck: true, // (1.82) Settings → System → Check for new betas
       autoUpdate: false, // Optional auto update on startup
@@ -109,12 +112,16 @@ function upgrade(cfg) {
     // 1.76: Background → Game artwork became the Artwork theme (and Soft blur the default under every theme, or the Blur theme)
     if (cfg.ui.background === 'art') { cfg.ui.theme = 'artwork'; cfg.ui.background = 'blur'; }
     // 1.75: the ten extra themes (themes-extra.js) on Windows too; 1.76: Artwork and Blur
-    if (!['spectrum', 'classic', 'keys', 'arcade', 'aurora', 'midnight', 'artwork', 'blur', 'cube', 'blueshift', 'swirl', 'pocket', 'oled', 'walnut', 'forest', 'crt', 'vhs', 'synth', 'console'].includes(cfg.ui.theme || 'spectrum') && !/^custom-[a-z0-9-]{1,48}$/.test(String(cfg.ui.theme))) cfg.ui.theme = 'spectrum'; // (custom-…: a picture theme from Custom themes\, 1.76; the shelf falls back to Spectrum itself if its folder is gone)
-    if (!['aero', 'melody', 'musicbox', 'chip', 'marimba', 'harp', 'neon', 'bubble'].includes(cfg.ui.soundTheme || 'aero')) cfg.ui.soundTheme = 'aero'; // (ShayneVi's fork: five more voices)
+    // (beta.14) any well-formed id is kept: the lists that stood here knew none of beta.14's themes (Nebula, Starfield…),
+    // sounds (Disc-era, packs "pack:<id>", instruments) or Your music, so each restart put Spectrum / Aero / Drift back.
+    // The shelf itself falls back for an id it doesn't know (app.js themeId, retired themes through BS_THEME_RETIRED)
+    const okId = v => typeof v === 'string' && /^[a-z0-9][a-z0-9:_-]{0,63}$/i.test(v);
+    if (!okId(cfg.ui.theme || 'spectrum')) cfg.ui.theme = 'spectrum'; // (custom-…: a picture theme from Custom themes\, 1.76; the shelf falls back to Spectrum itself if its folder is gone)
+    if (!okId(cfg.ui.soundTheme || 'aero')) cfg.ui.soundTheme = 'aero';
     // 1.77: the ambient tracks (Drift / Night / Glow) took over from Calm / Lounge / Chime. (1.82: new installs start with
     // the music off; a saved config always has ui.music, so existing choices are kept)
     const MU = { calm: 'drift', lounge: 'night', chime: 'glow' }; if (MU[cfg.ui.music]) cfg.ui.music = MU[cfg.ui.music];
-    if (!['drift', 'night', 'glow', 'tide', 'dusk', 'aurora', 'pixel', 'zen', 'own', 'off'].includes(cfg.ui.music || 'drift')) cfg.ui.music = 'drift'; // ('own': your own files, main/music.js)
+    if (!okId(cfg.ui.music || 'drift')) cfg.ui.music = 'drift';
     if (!['chime', 'crystal', 'pulse', 'horizon', 'keys', 'poweron', 'orbit', 'bloom'].includes(cfg.ui.bootSound || 'chime')) cfg.ui.bootSound = 'chime';
     if (typeof cfg.ui.discordPresence !== 'boolean') cfg.ui.discordPresence = false; cfg.ui.discordAppId = String(cfg.ui.discordAppId || '').replace(/\D/g, '').slice(0, 25); // (Discord Rich Presence: main/presence.js)
     if (!['en', 'pt'].includes(cfg.ui.language)) cfg.ui.language = 'en'; // ((T)rustyShelf) English, or Português (Brasil) (renderer/i18n.js, shared/i18n-main.js)
@@ -178,12 +185,17 @@ function writeNow(json, tmpName) {
 }
 // the same, without holding up the main process (a slow disk, antivirus scanning the file): the write, its fsync and the
 // rename retries all wait in the background
+// (beta.12) flushGen: flush() at quit writes the newest settings itself; a background write started before it (older
+// settings) must not rename over that afterwards, so it checks the generation it began in and stands down
+let flushGen = 0;
 async function writeLater(json) {
+  const g = flushGen;
   await fs.promises.mkdir(path.dirname(FILE), { recursive: true });
   const tmp = FILE + '.tmp'; let fh = null;
   try {
     fh = await fs.promises.open(tmp, 'w', 0o600); await fh.writeFile(json); await fh.sync(); await fh.close(); fh = null;
-    for (let i = 0; ; i++) { try { await fs.promises.rename(tmp, FILE); break; } catch (e) { if (i >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; await new Promise(r => setTimeout(r, 50)); } }
+    if (g !== flushGen) { await fs.promises.unlink(tmp).catch(() => {}); return; }
+    for (let i = 0; ; i++) { if (g !== flushGen) { await fs.promises.unlink(tmp).catch(() => {}); return; } try { await fs.promises.rename(tmp, FILE); break; } catch (e) { if (i >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) throw e; await new Promise(r => setTimeout(r, 50)); } }
   } catch (e) { if (fh) { try { await fh.close(); } catch {} } try { await fs.promises.unlink(tmp); } catch {} throw e; }
 }
 // (beta.9) save(): checked and turned into text at once (so a bad object or a blocked file is said straight away, as
@@ -204,7 +216,7 @@ function save(cfg) {
 }
 function flush() {
   if (waiting == null && !writing) return;
-  const json = lastJson; waiting = null;
+  const json = lastJson; waiting = null; flushGen++;
   try { writeNow(json, '.tmp-quit'); } catch (e) { log('Settings: last save at quit failed:', e.message); }
 }
 
@@ -218,23 +230,34 @@ function sanitize(cfg) {
   if (!isObj(cfg) || !isObj(cfg.ui)) return cfg;
   const ui = cfg.ui, d = defaults().ui;
   // per-game emulator overrides: plain paths only, a sane number of them
-  const games = {}; if (isObj(cfg.games)) for (const [id, v] of Object.entries(cfg.games).slice(0, 5000)) { if (typeof id !== 'string' || id.length > 2048 || !isObj(v)) continue; const e = typeof v.emulator === 'string' ? v.emulator.trim().slice(0, 1024) : '', t = typeof v.title === 'string' ? v.title.replace(/\s+/g, ' ').trim().slice(0, 120) : '', w = v.window === 'borderless' || v.window === 'windowed' ? v.window : '', ins = v.install === 'installed' || v.install === 'notinstalled' ? v.install : '', an = typeof v.artName === 'string' ? v.artName.replace(/\s+/g, ' ').trim().slice(0, 120) : '', st = GAME_STATUS.includes(v.status) ? v.status : ''; if (e || t || w || ins || an || st) games[id] = { ...(e ? { emulator: e } : {}), ...(t ? { title: t } : {}), ...(w ? { window: w } : {}), ...(ins ? { install: ins } : {}), ...(an ? { artName: an } : {}), ...(st ? { status: st } : {}) }; } // (beta.5: title = the name the player gave it; window: a PC game's own window mode, main/windowmode.js; install: an Epic game set by hand to installed / not installed; artName: a console game's art match, Details → Art match; (upstream beta.12) status: Details' Status, one of GAME_STATUS)
+  // (beta.14: trailer = Details' Change trailer: 'ss', 'none' or 'yt:<YouTube id>')
+  const games = {}; if (isObj(cfg.games)) for (const [id, v] of Object.entries(cfg.games).slice(0, 5000)) { if (typeof id !== 'string' || id.length > 2048 || !isObj(v)) continue; const e = typeof v.emulator === 'string' ? v.emulator.trim().slice(0, 1024) : '', t = typeof v.title === 'string' ? v.title.replace(/\s+/g, ' ').trim().slice(0, 120) : '', w = v.window === 'borderless' || v.window === 'windowed' ? v.window : '', ins = v.install === 'installed' || v.install === 'notinstalled' ? v.install : '', an = typeof v.artName === 'string' ? v.artName.replace(/\s+/g, ' ').trim().slice(0, 120) : '', st = GAME_STATUS.includes(v.status) ? v.status : '', tr = typeof v.trailer === 'string' && /^(ss|none|yt:[\w-]{6,20})$/.test(v.trailer) ? v.trailer : ''; if (e || t || w || ins || an || st || tr) games[id] = { ...(e ? { emulator: e } : {}), ...(t ? { title: t } : {}), ...(w ? { window: w } : {}), ...(ins ? { install: ins } : {}), ...(an ? { artName: an } : {}), ...(st ? { status: st } : {}), ...(tr ? { trailer: tr } : {}) }; } // (beta.5: title = the name the player gave it; window: a PC game's own window mode, main/windowmode.js; install: an Epic game set by hand to installed / not installed; artName: a console game's art match, Details → Art match; (upstream beta.12) status: Details' Status, one of GAME_STATUS)
   cfg.games = games;
   cfg.retroarch = typeof cfg.retroarch === 'string' ? cfg.retroarch.trim().slice(0, 1024) : '';
   // (beta.7) your collections (shelves of your own): [{ id, name, ids: [game ids] }], a sane number and size
   ui.lastSeenVersion = typeof ui.lastSeenVersion === 'string' ? ui.lastSeenVersion.slice(0, 40) : '';
   if (!['off', 'details', 'shelf'].includes(ui.previews)) ui.previews = 'off'; for (const k of ['previewSound', 'previewYoutube', 'previewClips']) if (typeof ui[k] !== 'boolean') ui[k] = d[k];
-  { const n = +ui.previewDelay; ui.previewDelay = [0.5, 1, 1.5, 2, 3, 5, 8, 10, 15].includes(n) ? n : 1.5; } // (beta.8: more choices, half a second to 15 seconds)
+  { const n = +ui.previewDelay; ui.previewDelay = [0.5, 1, 1.5, 2, 3, 5, 8, 10, 15].includes(n) ? n : 5; } // (beta.8: more choices, half a second to 15 seconds)
+  // (beta.14) previews wait 5 s by default (1.5 s started them while you were still looking around): a config still on the
+  // old default moves to 5 once; a delay chosen since (1.5 included) is kept
+  if (ui.previewDelay5 !== true) { if (ui.previewDelay === 1.5) ui.previewDelay = 5; ui.previewDelay5 = true; }
   { if (typeof ui.clipHint !== 'boolean') ui.clipHint = false; if (typeof ui.deckHint !== 'boolean') ui.deckHint = false; if (typeof ui.leaveHint !== 'boolean') ui.leaveHint = false; if (typeof ui.deckScaled !== 'boolean') ui.deckScaled = false; }
   ui.previewDirs = [...new Set((Array.isArray(ui.previewDirs) ? ui.previewDirs : []).filter(x => typeof x === 'string' && x && x.length <= 1024))].slice(0, 20);
   ui.collections = (Array.isArray(ui.collections) ? ui.collections : []).filter(c => isObj(c) && typeof c.id === 'string' && c.id && typeof c.name === 'string').slice(0, 50)
     .map(c => ({ id: c.id.slice(0, 40), name: c.name.replace(/\s+/g, ' ').trim().slice(0, 40) || 'Collection', ids: [...new Set((Array.isArray(c.ids) ? c.ids : []).filter(x => typeof x === 'string' && x && x.length <= 1024))].slice(0, 5000),
+      // (beta.14) a shelf that fills itself (Settings → My shelves → Fill it automatically; app.js autoRuleGames): { kind, value }
+      ...(isObj(c.rule) && ['genre', 'status', 'never', 'console'].includes(c.rule.kind) ? { rule: { kind: c.rule.kind, value: c.rule.kind === 'never' ? '' : String(typeof c.rule.value === 'string' || typeof c.rule.value === 'number' ? c.rule.value : '').slice(0, 80) } } : {}),
       // ((T)rustyShelf, its discussion 33) a tag shelf: every game, from every console, whose genres include it (plus the ids added by hand)
       ...(typeof c.tag === 'string' && c.tag.trim() ? { tag: c.tag.replace(/\s+/g, ' ').trim().slice(0, 40) } : {}) }));
   // ((T)rustyShelf) Looks (Settings -> Display -> Looks): named sets of look settings; plain values only, the screen decides which keys it uses
   ui.looks = (Array.isArray(ui.looks) ? ui.looks : []).filter(l => isObj(l) && typeof l.name === 'string').slice(0, 20).map(l => { const set = {};
     if (isObj(l.set)) for (const [k, v] of Object.entries(l.set).slice(0, 30)) if (/^[A-Za-z][A-Za-z0-9]{0,30}$/.test(k) && ((typeof v === 'string' && v.length <= 80) || (typeof v === 'number' && Number.isFinite(v)) || typeof v === 'boolean')) set[k] = v;
     return { name: l.name.replace(/\s+/g, ' ').trim().slice(0, 40) || 'Look', set }; });
+  // (beta.14) + Add to…: games shown on another shelf as well as their own, { "<shelf id>": ["<game id>", ...] }. Shelf ids
+  // as main's (short, lower case), game ids plain strings, up to 100 shelves of 2000 games; an empty list is dropped
+  { const a = isObj(ui.shelfAdds) ? ui.shelfAdds : {}, out = {};
+    for (const [k, v] of Object.entries(a).slice(0, 100)) { if (!/^[a-z0-9_-]{1,24}$/.test(k) || !Array.isArray(v)) continue; const ids = [...new Set(v.filter(x => typeof x === 'string' && x && x.length <= 1024))].slice(0, 2000); if (ids.length) out[k] = ids; }
+    ui.shelfAdds = out; }
   // (beta.4) games added by hand: plain paths and names only, a sane number of them
   if (isObj(cfg.pc)) { const s = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
     // which shelf a game added by hand sits on: Custom (none), PC, or a console's shelf (supalii's fork: "platform")
@@ -249,11 +272,14 @@ function sanitize(cfg) {
     cfg.pc.programs = isObj(cfg.pc.programs) ? Object.fromEntries(Object.entries(cfg.pc.programs).filter(([k, v]) => typeof v === 'string' && v && v.length <= 1024 && !path.isAbsolute(v) && !v.split(/[\\/]/).includes('..')).slice(0, 2000).map(([k, v]) => [String(k).slice(0, 200), v])) : {};
     cfg.pc.boxColor = /^#[0-9a-f]{6}$/i.test(cfg.pc.boxColor || '') ? cfg.pc.boxColor : ''; cfg.pc.boxColors = isObj(cfg.pc.boxColors) ? Object.fromEntries(Object.entries(cfg.pc.boxColors).filter(([k, v]) => ['ps5', 'ps4', 'xsx', 'xone', 'sw'].includes(k) && /^#[0-9a-f]{6}$/i.test(v || ''))) : {}; /* ((T)rustyShelf, discussion 15) */ cfg.pc.quiverPath = s(cfg.pc.quiverPath, 1024); if (typeof cfg.pc.consoleBox !== 'boolean') cfg.pc.consoleBox = false; for (const k of ['epic', 'quiver', 'gog', 'ubisoft', 'ea', 'xbox', 'hoyoplay']) if (typeof cfg.pc[k] !== 'boolean') cfg.pc[k] = true; } // (beta.7: the four new stores)
   { const e = isObj(cfg.emuSetup) ? cfg.emuSetup : {}; cfg.emuSetup = { auto: e.auto !== false, graphics: ['auto', 'fast', 'balanced', 'pretty'].includes(e.graphics) ? e.graphics : 'auto', resume: e.resume === true,
+    shape: ['auto', 'original', 'wide'].includes(e.shape) ? e.shape : 'auto', sharp: e.sharp === true, crt: e.crt === true, // (beta.14) Set up for me's Picture choices
     pending: [...new Set((Array.isArray(e.pending) ? e.pending : []).filter(x => typeof x === 'string' && x && x.length <= 1024))].slice(0, 40) }; }
   cfg.emuSeen = Array.isArray(cfg.emuSeen) ? [...new Set(cfg.emuSeen.filter(x => typeof x === 'string' && x && x.length <= 1024))].slice(0, 20) : [];
   for (const [k, list] of Object.entries(ONE_OF)) if (!list.includes(ui[k])) ui[k] = d[k];
-  for (const k of ['clock24', 'reduceMotion']) if (typeof ui[k] !== 'boolean') ui[k] = d[k];
-  // (upstream beta.12) Seamless play (main/seamless.js): on unless turned off; the screen mode ('' = never chosen: Start in
+  if (typeof ui.clock24 !== 'boolean') ui.clock24 = d.clock24;
+  // (beta.12) Reduce motion: false Off (every effect, whatever the system says), true On, 'system' Follow Windows
+  if (typeof ui.reduceMotion !== 'boolean' && ui.reduceMotion !== 'system') ui.reduceMotion = d.reduceMotion;
+  // (beta.12) Seamless play (main/seamless.js): on unless turned off; the screen mode ('' = never chosen: Start in
   // fullscreen decides); Window mode's last place and size
   if (typeof ui.seamless !== 'boolean') ui.seamless = true;
   // (upstream beta.12) Details' trailer box volume, 0-1 (its sound is turned on there each time)
@@ -264,6 +290,9 @@ function sanitize(cfg) {
   ui.audioOut = typeof ui.audioOut === 'string' ? ui.audioOut.slice(0, 512) : '';
   { const n = +ui.safeArea; ui.safeArea = Number.isFinite(n) && ui.safeArea !== null && ui.safeArea !== '' ? Math.min(100, Math.max(90, Math.round(n))) : 100; }
   { const n = +ui.attractMinutes; ui.attractMinutes = Number.isFinite(n) && n >= 1 && n <= 60 ? n : d.attractMinutes; }
+  // (beta.12) attract mode's pace (how long each box stays) and whether it wanders to other shelves
+  if (!['slow', 'normal', 'fast'].includes(ui.attractPace)) ui.attractPace = 'normal';
+  if (typeof ui.attractWander !== 'boolean') ui.attractWander = true;
   { const n = +ui.dimMinutes; ui.dimMinutes = [0, 10, 20, 30].includes(n) && ui.dimMinutes !== null && ui.dimMinutes !== '' ? n : 0; }
   // numbers the sliders and the zoom use directly (a string or null here showed NaN% and played at the wrong level)
   { const n = +ui.uiScale; ui.uiScale = [1, 1.15, 1.3].includes(n) ? n : 1; }
