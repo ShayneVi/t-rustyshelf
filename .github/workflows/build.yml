@@ -14,6 +14,10 @@ on:
       code:
         type: string
         required: true
+      platforms: # (ShayneVi's fork) which builds to make; a "For build" commit makes only the Windows one
+        type: string
+        required: false
+        default: 'windows linux android'
 
 permissions:
   contents: read
@@ -21,6 +25,7 @@ permissions:
 jobs:
   linux:
     name: Linux AppImage
+    if: contains(inputs.platforms, 'linux')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -55,6 +60,7 @@ jobs:
 
   windows:
     name: Windows portable exe
+    if: contains(inputs.platforms, 'windows')
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -91,6 +97,7 @@ jobs:
 
   android:
     name: Android APK
+    if: contains(inputs.platforms, 'android')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

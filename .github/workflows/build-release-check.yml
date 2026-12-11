@@ -67,6 +67,7 @@ jobs:
       version: ${{ needs.check.outputs.version }}
       semver: ${{ needs.check.outputs.semver }}
       code: ${{ needs.check.outputs.code }}
+      platforms: windows # (ShayneVi's fork: Windows only for now)
 
   release:
     name: Release
