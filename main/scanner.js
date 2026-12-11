@@ -18,8 +18,14 @@ const ART_EXT = ['png', 'jpg', 'jpeg', 'webp'];
 const Titles = require('../shared/titles');
 const Arcade = require('./arcadenames');
 // BIOS sets that sit beside the games, hidden even before the arcade list has arrived (main/arcadenames.js knows them all)
-const ARCADE_BIOS = new Set(['neogeo', 'pgm', 'skns', 'stvbios', 'decocass', 'cpzn1', 'cpzn2', 'taitofx1', 'konamigx', 'nss', 'naomi', 'awbios', 'hod2bios', 'f355bios', 'airlbios', 'megaplay', 'megatech', 'playch10', 'qsound', 'neocdz', 'isgsm', 'nmk004', 'ym2608', 'bubsys', 'cchip', 'sp-cpu']);
+const ARCADE_BIOS = new Set(['neogeo', 'pgm', 'skns', 'stvbios', 'decocass', 'cpzn1', 'cpzn2', 'taitofx1', 'konamigx', 'nss', 'naomi', 'awbios', 'hod2bios', 'f355bios', 'airlbios', 'megaplay', 'megatech', 'playch10', 'qsound', 'neocdz', 'naomi2', 'naomigd', 'hikaru', 'chihiro', 'triforce', 'isgsm', 'nmk004', 'ym2608', 'bubsys', 'cchip', 'sp-cpu']);
 const gamelist = require('./gamelist'); // ((T)rustyShelf) Batocera / RetroBat gamelist.xml names and art
+// (ShayneVi's fork) a TeknoParrot profile's game name ('' = none, keep the file's name; null = not a game profile)
+function tpTitle(f) {
+  let t = ''; try { const fd = fs.openSync(f, 'r'); try { const b = Buffer.alloc(65536); t = b.slice(0, fs.readSync(fd, b, 0, b.length, 0)).toString('utf8'); } finally { fs.closeSync(fd); } } catch { return ''; }
+  if (!/<GameProfile[\s>]/.test(t)) return null;
+  const m = /<GameName>([^<]{1,160})<\/GameName>/.exec(t); return m ? m[1].replace(/&amp;/g, '&').replace(/&apos;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/[\\/:*?"<>|]/g, '-').trim() : '';
+}
 function cleanTitle(file) { return Titles.cleanTitle(path.basename(file)); }
 
 // (beta.10) the walk and the scan ask for each folder listing and file check (yield [op, path]) and their caller answers:
@@ -309,6 +315,8 @@ function* scanFilesG(sysDef, sysCfg) {
       // ("A / B": two names for one game, the first is the shelf's; versions of a game, "(World 910522)" / "(USA 910206)",
       // are one box, the fuller zip kept)
       if (a && a.title) { info = ct(a.title.split(' / ')[0].replace(/[\\/]/g, '-') + '.zip'); info.region = ''; } }
+    // (ShayneVi's fork) TeknoParrot: a game is one of its UserProfiles\*.xml, named by the profile's <GameName>
+    if (sysDef.id === 'teknoparrot') { const t = tpTitle(f); if (t == null) continue; if (t) info = { ...info, title: t }; }
     if (sysDef.id === 'wiiu' && /\.tmd$/i.test(f)) {
       // NUS folder ("Game Name [0005000010xxxxxx]\title.tmd + *.app"): the folder is the game; updates (0005000E…) and DLC (0005000C…) aren't
       if (path.basename(f).toLowerCase() !== 'title.tmd') continue;

@@ -16,7 +16,10 @@ function buildArgs(template, rom) {
   const out = [];
   const re = /"([^"]*)"|(\S+)/g;
   let m;
-  while ((m = re.exec(template || ''))) out.push((m[1] !== undefined ? m[1] : m[2]).replace(/\{rom\}/g, () => rom || '')); // a function: a path like Ca$$h\game.iso must not be read as a replacement pattern
+  // (ShayneVi's fork) also {romname} (the game's file name without its extension: MAME / Model 2 / Demul set names),
+  // {romfile} (its file name: TeknoParrot's --profile=) and {romdir} (its folder: ScummVM's -p)
+  const P = { rom: rom || '', romname: rom ? path.basename(rom, path.extname(rom)) : '', romfile: rom ? path.basename(rom) : '', romdir: rom ? path.dirname(rom) : '' };
+  while ((m = re.exec(template || ''))) out.push((m[1] !== undefined ? m[1] : m[2]).replace(/\{(rom|romname|romfile|romdir)\}/g, (_, k) => P[k])); // a function: a path like Ca$$h\game.iso must not be read as a replacement pattern
   return out.filter(a => a !== '');
 }
 

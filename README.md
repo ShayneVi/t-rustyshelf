@@ -17,6 +17,21 @@ or Proton, your whole Epic Games library through legendary, and a PC games folde
 each game's size on the shelf and a held Exit button. Those are marked *(new in (T)rustyShelf)* below; everything else
 is Boxshelf's work, by its author.
 
+> **ShayneVi's fork** adds, on top of (T)rustyShelf 1.11.0:
+> - **RetroBat's systems**: 88 more shelves (PC Engine CD, SuperGrafx, PC-FX, WonderSwan Color, 3DO, Jaguar, Jaguar CD,
+>   Channel F, ColecoVision, Intellivision, Vectrex, Virtual Boy, Famicom Disk System, NAOMI, Atomiswave, Model 2/3,
+>   CPS-1/2/3, TeknoParrot, Amiga, C64, MSX, ZX Spectrum, ScummVM, PICO-8 and more), all in `renderer/systems-more.js`,
+>   with RetroArch and the cores RetroBat uses, or RetroBat's standalone emulators with the launch options its
+>   emulatorLauncher gives them. RetroBat's `roms\<system>` folder names are found as they are. Existing shelves can
+>   also use Mesen, Mednafen, MagicEngine, Kega Fusion, jgenesis, Snes9x, Stella, Redream, Kronos, simple64 and 3DNes 1.x.
+>   PC Engine CD games, WonderSwan Color games and CPS-1/2/3 games now have their own shelves, as in RetroBat.
+>   Launch options can use `{romname}`, `{romfile}` and `{romdir}` besides `{rom}`.
+> - **Eight sound voices** (Aero, Melody, Music box, 8-bit, Marimba, Harp, Neon, Bubble), **eight menu-music tracks**
+>   (Drift, Night, Glow, Tide, Dusk, Aurora, Pixel, Zen) and **eight boot sounds** (adds Power On, Orbit, Bloom).
+> - **The Console theme**: a backdrop that changes with the shelf, in that console's colours and a motif of its own.
+> - **Spines fixed** (issues 27 and 43): the right-hand spine of cases to the right of the selection no longer sticks out
+>   below its box.
+
 > **This is (T)rustyShelf's source code** (Windows: Electron; Linux: an Electron AppImage; Android: Capacitor, in
 > `android-app\`), released under the [GNU GPL v3.0](LICENSE). Ready-made builds (Windows, Linux, Android) are on
 > (T)rustyShelf's [releases page](https://github.com/GGStonks/t-rustyshelf/releases) once one is out; or build it as below. **Looking for the official Boxshelf?** Its download is on the

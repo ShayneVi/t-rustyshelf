@@ -30,6 +30,8 @@ const PART_MEDIA = { front: ['box-2D'], back: ['box-2D-back'], spine: ['box-2D-s
 const REGION = r => { r = String(r || '').toLowerCase(); return r === 'us' || r === 'cus' ? 'usa' : r === 'jp' ? 'jpn' : r === 'wor' ? 'world' : /^(eu|fr|de|es|it|uk|nl|pt|se|dk|fi|no|pl|gr|ru|au|nz)$/.test(r) ? 'eur' : ''; };
 const REGION_WORD = { usa: 'USA', eur: 'Europe', jpn: 'Japan', world: 'World' };
 const CART = new Set(['n3ds', 'psvita', 'sw', 'sw2', 'nes', 'snes', 'n64', 'gb', 'gbc', 'gba', 'nds', 'megadrive', 'mastersystem', 'gamegear', 'pcengine', 'neogeo', 'arcade', 'sega32x', 'atari2600', 'atarilynx', 'wonderswan', 'ngp', 'ngpc', 'gamecom']);
+// (ShayneVi's fork) RetroBat's systems: their ScreenScraper ids (as Batocera's EmulationStation has them), cartridges' too
+for (const r of require('../renderer/systems-more.js')) { if (r.ss && SYS[r.id] == null) SYS[r.id] = r.ss; if (r.media === 'cart' || r.media === 'card') CART.add(r.id); }
 const CRED_PARAM = /^(devid|devpassword|softname|ssid|sspassword|output)$/i;
 
 let creds = () => ({}), log = () => {}, cacheFile = null, cache = null, saveT = null, fetchFn = null, matchFn = null, discIdFn = null;

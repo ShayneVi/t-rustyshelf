@@ -58,6 +58,10 @@ if(WAVE2)[["nes","NES"],["n64","Nintendo 64"],["gb","Game Boy"],["gbc","Game Boy
 // four of them with games, for their cases and wordmarks (DS: its wide case in Inspect)
 // (?every=1: two games on every one of them, to look at each console's own 3D case)
 if(WAVE2&&/[?&]every=1/.test(location.search))consoles.forEach(c=>{if(titles[c.id]&&!titles[c.id].length){titles[c.id]=["Crystal Run","Moon Patrol X"];folder[c.id]=folder[c.id]||c.name}});
+// (ShayneVi's fork) ?more=1: RetroBat's systems (systems-more.js), two games on each, for their cases, wordmarks and the Console theme
+if(/[?&]more=1/.test(location.search))(window.BS_SYSTEMS_MORE||[]).forEach(r=>{if(consoles.some(c=>c.id===r.id))return;const ra=!!(r.ra&&r.ra.length);
+  consoles.push({id:r.id,name:r.name,emulatorName:ra?"RetroArch":r.emu.name,retro:ra,exeNames:[ra?"retroarch.exe":r.emu.exe[0]],extensions:[r.ext[0]],gameArgs:'"{rom}"'});
+  titles[r.id]=["Crystal Run","Moon Patrol X"];folder[r.id]=r.name;emu[r.id]=ra?"RetroArch-Win64\\retroarch.exe":r.emu.name+"\\"+r.emu.exe[0]});
 if(WAVE2){Object.assign(titles,{saturn:["Astral Knights","Panzer Skies"],arcade:["Street Brawlers II","Metal Squad"],atari2600:["Pit Runner"],nds:["Garden Sprites","Tiny Tactics DS"]});Object.assign(folder,{saturn:"Saturn",arcade:"Arcade",atari2600:"Atari 2600",nds:"DS"})}
 function mockSw2Builds(){const s=config.systems.sw2||{},B=[["Switch 2 emu\\Selvet Forks\\performance-6\\eglantine.exe","Selvet · Performance 6",false],["Switch 2 emu\\Lichii\\pgo\\lichii.exe","Lichii pgo",true],["Switch 2 emu\\Orchid v0.7.0\\orchid.exe","Orchid v0.7.0",false]].map(([e,label,nup],i)=>({exe:root+"\\"+e,group:"",name:label,label,date:Date.UTC(2026,9,20+i),nup}));
   (Array.isArray(s.buildDirs)?s.buildDirs:[]).forEach((d,i)=>B.push({exe:d+"\\fork-"+i+"\\eglantine.exe",group:"",name:"Fork "+(i+1),label:"Fork "+(i+1),date:Date.UTC(2026,10,1),nup:false}));

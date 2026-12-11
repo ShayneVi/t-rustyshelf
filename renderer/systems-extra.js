@@ -67,5 +67,29 @@
       ngp: { kind: 'cart', size: 0.4, drive: 'slot' }, ngpc: { kind: 'cart', size: 0.4, drive: 'slot' }, gamecom: { kind: 'cart', size: 0.42, drive: 'slot' }, psvita: { kind: 'cart', size: 0.36, drive: 'slot' }
     }
   };
+  // (ShayneVi's fork) RetroBat's systems (systems-more.js): a case, wordmark and media for each, from its box type and colours
+  (function more() {
+    const rows = Array.isArray(window.BS_SYSTEMS_MORE) ? window.BS_SYSTEMS_MORE : [], X = window.BS_SYSTEMS_EXTRA;
+    const rgb = h => { const n = parseInt(String(h).slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+    const hex = a => '#' + a.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+    const mix = (a, b, k) => { const x = rgb(a), y = rgb(b); return hex(x.map((v, i) => v + (y[i] - v) * k)); };
+    const lum = h => { const [r, g, b] = rgb(h); return (r * .299 + g * .587 + b * .114) / 255; };
+    const BOX = { cardboard: { ...cardboard, ratio: 0.72, depth: 0.2 }, small: { ...cardboard, ratio: 0.8, depth: 0.2 }, bigbox: { ...cardboard, ratio: 0.78, depth: 0.26 },
+      arcade: { ...cardboard, ratio: 0.71, depth: 0.16 }, jewel: { ...jewel, ratio: 1.136, h: 0.7 }, dvd: { rc: 0.04, re: 0.22, edge: 0.03, depth: 0.104, ratio: 0.711 } };
+    const css = [];
+    for (const r of rows) {
+      if (!r || !r.id || X.style[r.id]) continue;
+      const [cs, bg, fg] = r.c || ['#16161a', '#2a2a30', '#ffffff'];
+      X.style[r.id] = S(r.id, { ...(BOX[r.box] || BOX.cardboard), hue: r.hue || 0, caseColor: cs, caseSide: mix(cs, '#000000', .35), spineInk: lum(cs) > .55 ? '#26262c' : '#ffffff',
+        band: { bg, fg, label: String(r.name).toUpperCase() }, spineBand: { bg, fg, label: r.short || r.name }, tint: [mix(bg, '#000000', .45), mix(bg, '#000000', .9)], glow: mix(bg, '#ffffff', .5) });
+      X.wordmarks[r.id] = [r.name, r.kind || 'Home console'];
+      const hand = r.kind === 'Handheld' || r.box === 'small';
+      X.media[r.id] = r.media === 'disc' || r.media === 'none' ? { kind: 'disc', size: 0.7, drive: 'top' } : r.media === 'floppy' ? { kind: 'cart', form: 'floppy', size: 0.5, drive: 'slot' }
+        : r.media === 'card' ? { kind: 'cart', size: 0.36, drive: 'slot' } : { kind: 'cart', size: r.box === 'arcade' ? 0.55 : hand ? 0.42 : 0.5, drive: 'slot' };
+      const g = mix(bg, '#ffffff', lum(bg) < .2 ? .55 : .15), [gr, gg, gb] = rgb(g);
+      css.push(`.wm-${r.id}{--wm-grad:linear-gradient(180deg,#ffffff 10%,${g} 95%);--wm-glow:rgba(${gr},${gg},${gb},.42);--wm-tagc:${mix(g, '#ffffff', .45)}}`);
+    }
+    if (css.length && document.head) { const st = document.createElement('style'); st.id = 'bs-systems-more'; st.textContent = css.join('\n'); document.head.appendChild(st); }
+  })();
   Object.assign(window.BS_SYSTEMS_EXTRA.wordmarks, window.BS_WORDMARK_OVERRIDES || {}); // a platform can rename a shelf (Android: Media → Apps)
 })();

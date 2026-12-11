@@ -1,4 +1,4 @@
-// (T)rustyShelf issue 27: a case's spine is as tall as its box on every console's shelf (since 1.6.1 it stuck out below
+// (T)rustyShelf issues 27 and 43: a case's spines (left, and the right-hand one cases right of the selection show) is as tall as its box on every console's shelf (since 1.6.1 it stuck out below
 // it: the spine's frame caps were padding on top of its full height). Also, inside a case in Inspect: the modelled cases'
 // booklet clips are clear plastic (they covered the booklet's art as solid blocks), and a disc game in the card case
 // doesn't show that case's booklet under its disc.
@@ -23,13 +23,13 @@ server.listen(0, async () => {
     const bad = [], seen = [];
     for (let k = 0; k < 14; k++) {
       const r = await page.evaluate(() => { const sys = (document.getElementById('sysWord') || {}).textContent || '', out = [];
-        document.querySelectorAll('.slot').forEach(sl => { const f = sl.querySelector('.f-front'), l = sl.querySelector('.f-left'); if (f && l && f.offsetHeight) out.push([f.offsetHeight, l.offsetHeight]); });
+        document.querySelectorAll('.slot').forEach(sl => { const f = sl.querySelector('.f-front'), l = sl.querySelector('.f-left'), rr = sl.querySelector('.f-right.spine2'); if (f && l && f.offsetHeight) out.push([f.offsetHeight, l.offsetHeight, rr ? rr.offsetHeight : f.offsetHeight]); });
         return { sys, out }; });
       if (seen.includes(r.sys)) break; seen.push(r.sys);
-      const off = r.out.filter(([f, l]) => Math.abs(f - l) > 1); if (off.length) bad.push(r.sys + ': ' + JSON.stringify(off.slice(0, 2)));
+      const off = r.out.filter(([f, l, rr]) => Math.abs(f - l) > 1 || Math.abs(f - rr) > 1); // (issue 43: the right-hand spine too, which cases right of the selection show) if (off.length) bad.push(r.sys + ': ' + JSON.stringify(off.slice(0, 2)));
       await page.keyboard.press('ArrowDown'); await page.waitForTimeout(1400);
     }
-    check('every console\'s spines are as tall as their boxes', seen.length >= 4 && !bad.length, JSON.stringify({ seen: seen.length, bad }));
+    check('every console\'s spines (both sides) are as tall as their boxes', seen.length >= 4 && !bad.length, JSON.stringify({ seen: seen.length, bad }));
     const src = fs.readFileSync(path.join(WWW, 'inspect3d.js'), 'utf8');
     check('Inspect: the modelled cases\' booklet clips are clear plastic, not solid blocks over the booklet', /\/Clip\/\.test\(n\.name \|\| ''\)\) \{ n\.material = clear;/.test(src) && /opacity: \.28/.test(src));
     check('Inspect: a disc game in the card case doesn\'t show that case\'s booklet under its disc', /if \(disc && names\.includes\('Booklet'\)\) \{ n\.visible = false;/.test(src));

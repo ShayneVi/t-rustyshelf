@@ -135,7 +135,10 @@ async function detectAll() {
 }
 
 // ((T)rustyShelf) games an emulator keeps in its own folders: Vita3K's installed games (ux0\app)
-function withOwnDirs(s, emu, dirs) { if (s.id === 'psvita') for (const d of vita3k.appDirs(emu)) if (!dirs.includes(d)) dirs.push(d); return dirs; }
+function withOwnDirs(s, emu, dirs) { if (s.id === 'psvita') for (const d of vita3k.appDirs(emu)) if (!dirs.includes(d)) dirs.push(d);
+  // (ShayneVi's fork) TeknoParrot: the games set up in it are its UserProfiles\*.xml
+  if (s.ownDir && emu) { const d = path.join(path.dirname(emu), s.ownDir); if (isDir(d) && !dirs.includes(d)) dirs.push(d); }
+  return dirs; }
 // one console's emulator and games folders (a console added in an update, found once as setup would have)
 function detectSystem(id) { const s = CONSOLES.find(c => c.id === id); if (!s) return null; const index = makeIndex(), emu = findExe(s.emulatorFolders, s.exeNames, index); return { emulator: emu, emulators: emu ? findAllExe(s.emulatorFolders, s.exeNames, index) : [], romDirs: withOwnDirs(s, emu, findRomDirs(s)) }; }
 

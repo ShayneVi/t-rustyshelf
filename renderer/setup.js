@@ -233,6 +233,12 @@ const OFFICIAL={gc:[["Dolphin","https://dolphin-emu.org/download/"]],wii:[["Dolp
     gba:[RA,["mGBA","https://mgba.io/downloads.html"]],n64:[RA,["RMG","https://github.com/Rosalie241/RMG/releases"]],megadrive:[RA,["BlastEm","https://www.retrodev.com/blastem/downloads.html"]],dreamcast:[RA,["Flycast","https://github.com/flyinghead/flycast/releases"]],saturn:[RA],pcengine:[RA],neogeo:[RA],arcade:[RA],segacd:[RA],sega32x:[RA],atari2600:[RA],atarilynx:[RA],wonderswan:[RA],dos:[RA],ngp:[RA],ngpc:[RA]};
     for(const id of ["nes","snes","gb","gbc","mastersystem","gamegear"])o[id]=[RA];return o})(),steam:[["Steam","https://store.steampowered.com/about/"]],
   stremio:[["Stremio","https://www.stremio.com/downloads"]],nuvio:[["Nuvio","https://github.com/NuvioMedia/NuvioDesktop"]]};
+// (ShayneVi's fork) RetroBat's systems: RetroArch, and each one's standalone emulator where it has one
+(()=>{const RA=["RetroArch","https://www.retroarch.com/?page=platforms"],SITE={"MAME":"https://www.mamedev.org/release.html","TeknoParrot":"https://teknoparrot.com/en/Download","Supermodel":"https://www.supermodel3.com/Download.html",
+  "BigPEmu":"https://www.richwhitehouse.com/jaguar/","Altirra":"https://www.virtualdub.org/altirra.html","AppleWin":"https://github.com/AppleWin/AppleWin/releases","ScummVM":"https://www.scummvm.org/downloads/",
+  "OpenBOR":"https://github.com/DCurrent/openbor/releases","Ruffle":"https://ruffle.rs/downloads","Play!":"https://purei.org/downloads.php","Flycast":"https://github.com/flyinghead/flycast/releases","Dolphin (Triforce)":"https://dolphin-emu.org/download/"};
+  for(const r of window.BS_SYSTEMS_MORE||[]){if(OFFICIAL[r.id])continue;const l=[];const e=r.emu&&SITE[r.emu.name]?[r.emu.name.replace(/ \(.*\)$/,""),SITE[r.emu.name]]:null;
+    if(e&&r.emu.first)l.push(e);if(r.ra&&r.ra.length)l.push(RA);if(e&&!r.emu.first)l.push(e);if(l.length)OFFICIAL[r.id]=l}})();
 function siteLinks(id){const l=OFFICIAL[id];if(!l)return null;return el("div",{class:"row su-links"},el("span",{class:"hint-text",text:"Official site:"}),...l.map(([n,u])=>el("button",{type:"button",class:"btn small ghost",title:u,onclick:()=>openLink(u)},`Get ${n} ↗`)))}
 function head(b,kicker,title,lead){b.append(el("div",{class:"su-kicker",text:kicker}),el("div",{class:"su-title",id:"suTitle",text:title}));if(lead)b.append(el("p",{class:"su-lead",text:lead}))}
 

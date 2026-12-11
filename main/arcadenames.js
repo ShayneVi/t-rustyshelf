@@ -10,7 +10,7 @@ const path = require('path');
 const https = require('https');
 
 const URL_DAT = 'https://raw.githubusercontent.com/libretro/FBNeo/master/dats/FinalBurn%20Neo%20(ClrMame%20Pro%20XML%2C%20Arcade%20only).dat';
-const SYSTEMS = new Set(['arcade', 'neogeo']);
+const SYSTEMS = new Set(['arcade', 'neogeo', ...require('../renderer/systems-more.js').filter(r => r.arcade).map(r => r.id)]); // (ShayneVi's fork: RetroBat's arcade shelves, CPS-1/2/3, CAVE, NAOMI…: set names, BIOS sets left out)
 let file = '', log = () => {}, table = null, loaded = false, flight = null, failedAt = 0;
 
 function init(dataDir, logger) { file = path.join(dataDir, 'arcade-names.json'); if (logger) log = logger; }

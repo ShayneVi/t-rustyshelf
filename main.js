@@ -1751,12 +1751,23 @@ async function launchGameNow(systemId, file, sc) {
 // ((T)rustyShelf, beta discussion 15) BizHawk (EmuHawk: --fullscreen), Gopher64 (--fullscreen) and RAProject64 / Project64 (the
 // game alone: fullscreen per their own settings)
 const ALT_ARGS = [[/desmume/i, '"{rom}"'], [/visualboyadvance|vbam/i, '"{rom}"'], [/mgba/i, '-f "{rom}"'], [/melonds/i, '-f "{rom}"'], [/duckstation/i, '-fullscreen -batch -nogui -- "{rom}"'],
-  [/emuhawk/i, '--fullscreen "{rom}"'], [/gopher64/i, '--fullscreen "{rom}"'], [/^(rap64|project64)/i, '"{rom}"'], [/flycast/i, '"{rom}"']];
+  [/emuhawk/i, '--fullscreen "{rom}"'], [/gopher64/i, '--fullscreen "{rom}"'], [/^(rap64|project64)/i, '"{rom}"'], [/flycast/i, '"{rom}"'],
+  // (ShayneVi's fork) the other standalone emulators RetroBat starts these consoles in, with the options its emulatorLauncher
+  // gives them: Mesen 2, Mednafen, MagicEngine (pce.exe), Kega Fusion, jgenesis, Snes9x, Stella, Redream, Kronos, simple64,
+  // and 3DNes (its 1.x builds take the game as --r=; 2.0 and later have no command line and open on their menu)
+  [/^mesen/i, '--fullscreen "{rom}"'], [/^mednafen/i, '-video.fs 1 "{rom}"'], [/^pce\.exe$/i, '"{rom}"'], [/^fusion\.exe$/i, '-auto -fullscreen "{rom}"'],
+  [/^jgenesis/i, '-f "{rom}"'], [/^snes9x/i, '"{rom}"'], [/^stella/i, '-fullscreen 1 "{rom}"'], [/^redream/i, '"{rom}"'], [/^kronos/i, '-a -f -i "{rom}"'],
+  [/^simple64/i, '--nogui "{rom}"'], [/^3dnes/i, '"--r={rom}"']];
+// (ShayneVi's fork) a shelf's own list of other emulators and their options (renderer/systems-more.js: alt), checked first:
+// Demul takes the board's name (-run=naomi), so the same program needs other options on another shelf
+const altMatch = (pat, b) => { const p = String(pat); if (p.startsWith('re:')) { try { return new RegExp(p.slice(3), 'i').test(b); } catch { return false; } } return p.toLowerCase() === b.toLowerCase(); };
   // (beta.11) a retro shelf started in another standalone emulator than the one its options are for (DeSmuME on the DS
   // shelf was handed melonDS's -f, which it refuses; mGBA or VisualBoyAdvance-M on a Game Boy shelf): that emulator's own
   // options, as long as the shelf's options are still the default ones (an edited command line is left as it is)
   { const def0 = CONSOLES.find(c => c.id === systemId), b = path.basename(sc.emulator || '');
-    if (def0 && def0.retro && !/retroarch/i.test(b) && (!sc.gameArgs || sc.gameArgs === def0.gameArgs)) { const alt = ALT_ARGS.find(([re]) => re.test(b));
+    const own = def0 && (def0.altArgs || []).find(([p]) => altMatch(p, b));
+    if (own && (!sc.gameArgs || sc.gameArgs === def0.gameArgs) && own[1] !== sc.gameArgs) { sc = { ...sc, gameArgs: own[1] }; log('Launch options for', b); }
+    else if (def0 && def0.retro && !/retroarch/i.test(b) && (!sc.gameArgs || sc.gameArgs === def0.gameArgs)) { const alt = ALT_ARGS.find(([re]) => re.test(b));
       if (alt && alt[1] !== sc.gameArgs) { sc = { ...sc, gameArgs: alt[1] }; log('Launch options for', b); } } }
   // (beta.6) RetroArch: this console's core from RetroArch's cores folder, fullscreen; a core that isn't downloaded yet is
   // said plainly (RetroArch itself would just open its menu)

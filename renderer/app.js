@@ -50,6 +50,7 @@ let shelves=[],sysIdx=0,sel=0,flipped=false,spin=0,mode="browse",inputMode="kbd"
 let slots=[],bw=240,bh=340,bd=24,OS=1,themes={},cfgInfo=null;
 const cur=()=>shelves[sysIdx];
 const st=()=>STYLE[(cur()||{}).id]||STYLE.media; // no shelves yet (empty library): the neutral look, never a TypeError
+window.bsShelfId=()=>((cur()||{}).id||"");window.bsShelfStyle=()=>st(); // (ShayneVi's fork) the shelf on show, for the Console theme (themes-console.js)
 const isPcGame=g=>!!(g&&(g.kind==="steam"||(shelfFor(g)&&(shelfFor(g).id==="pc"||shelfFor(g).id==="custom"))));
 const shelfFor=g=>(g&&g._shelf!=null&&allShelves[g._shelf])||cur();
 // ((T)rustyShelf, discussion 15) Settings → PC games → Console box color: a PC game in its console box takes the colour
@@ -309,7 +310,7 @@ function rumble(strong,weak,ms){try{if(attract||(cfgInfo&&cfgInfo.config.ui.rumb
 // window is hidden. ui.music: "calm" (default) / "lounge" / "chime" / "off"; ui.musicLevel 0-1. mmTrack / mmLevel: a
 // change from Settings before it's saved; mmWant: whether the shelf wants music right now
 let mmTrack=null,mmLevel=null,mmWant=false;
-const MM_TRACKS=["drift","night","glow"],MM_OLD={calm:"drift",lounge:"night",chime:"glow"}; // (1.77: ambient tracks; 1.75's names still find theirs)
+const MM_TRACKS=["drift","night","glow","tide","dusk","aurora","pixel","zen"],MM_OLD={calm:"drift",lounge:"night",chime:"glow"}; // (1.77: ambient tracks; 1.75's names still find theirs)
 function mmPick(){const u=(cfgInfo&&cfgInfo.config.ui)||{},v0=mmTrack!=null?mmTrack:u.music,v=MM_OLD[v0]||v0;return v==="off"||v==="own"||MM_TRACKS.includes(v)?v:"drift"}
 function mmVol(){const u=(cfgInfo&&cfgInfo.config.ui)||{},v=mmLevel!=null?mmLevel:u.musicLevel;return typeof v==="number"&&isFinite(v)?Math.max(0,Math.min(1,v)):.4}
 document.addEventListener("visibilitychange",()=>ambient(mmWant));
@@ -2468,7 +2469,7 @@ const qm={open:false,r:1,sub:null,sr:0,sc:0,ac:0,rows:[],pv:null,outs:null};
 const ARTC={el:null,on:false,paused:false,stopping:false,done:0,total:0,t:0}; // (beta.10) the background box art run (artCardOn, under misc)
 const QM_THEMES=[["spectrum","Spectrum"],["classic","Classic"],["keys","Keys"],["arcade","Arcade"],["aurora","Aurora"],["midnight","Midnight"],["artwork","Artwork"],["blur","Blur"]];
 QM_THEMES.push(...XTHEMES.map(t=>[t.id,t.name])); // (the extra themes, after the original six)
-const QM_SOUNDS=[["aero","Aero"],["melody","Melody"],["musicbox","Music box"],["off","Off"]]; // (beta.11) Off: people didn't find the switch in Settings
+const QM_SOUNDS=[["aero","Aero"],["melody","Melody"],["musicbox","Music box"],["chip","8-bit"],["marimba","Marimba"],["harp","Harp"],["neon","Neon"],["bubble","Bubble"],["off","Off"]]; // (beta.11) Off: people didn't find the switch in Settings
 const qsSndNow=ui=>ui.sound===false?"off":ui.soundTheme||"aero";
 // ((T)rustyShelf) the Epic download manager's list, as main.js tells it (epic:queue): the quick menu shows a row while one is live
 const EPDL=(()=>{let list=[];const live=()=>list.filter(i=>["queued","installing","paused"].includes(i.state)),running=()=>live().find(i=>i.state==="installing");
@@ -2477,11 +2478,11 @@ const EPDL=(()=>{let list=[];const live=()=>list.filter(i=>["queued","installing
   const cmd=async k=>{try{if(k==="pause"){const r=running();if(r)await api.epicPause(r.id)}else if(k==="resume"){const p=live().find(i=>i.state==="paused");if(p)await api.epicResume(p.id)}else if(k==="open"){qmClose(true);Setup.open({page:"epicdl"})}}catch(e){toast(String(e&&e.message||"Couldn't do that").replace(/^Error invoking remote method '[^']+': (Error: )?/,""))}};
   if(api&&api.epicDownloads){api.epicDownloads().then(set).catch(()=>{});if(api.onEpicQueue)api.onEpicQueue(set)}
   return {live,running,text,cmd}})();
-const QM_MUSIC=[["drift","Drift"],["night","Night"],["glow","Glow"],...(api&&api.musicList?[["own","Your music"]]:[]),["off","Off"]];
+const QM_MUSIC=[["drift","Drift"],["night","Night"],["glow","Glow"],["tide","Tide"],["dusk","Dusk"],["aurora","Aurora"],["pixel","Pixel"],["zen","Zen"],...(api&&api.musicList?[["own","Your music"]]:[]),["off","Off"]];
 const QM_MVOL=[["0.2","Quiet"],["0.4","Soft"],["0.7","Full"]];
 const qsMvolNow=()=>{const v=mmVol();return QM_MVOL.reduce((a,b)=>Math.abs(+b[0]-v)<Math.abs(+a[0]-v)?b:a)[0]};
 const QM_BGS=[["blur","Soft blur"],["art","Game artwork"]]; // (1.76: no longer a quick-menu line: Artwork and Blur are themes)
-const QM_BOOTS=[["chime","Chime"],["crystal","Crystal"],["pulse","Pulse"],["horizon","Horizon"],["keys","Keys"]];
+const QM_BOOTS=[["chime","Chime"],["crystal","Crystal"],["pulse","Pulse"],["horizon","Horizon"],["keys","Keys"],["poweron","Power On"],["orbit","Orbit"],["bloom","Bloom"]];
 const QM_INTROS=[["ripple","Ripple"],["fade","Fade"],["off","Off"]];
 const QS_I={
   heart:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',

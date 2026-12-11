@@ -8,7 +8,8 @@
      sits in one room; a gentle limiter keeps peaks even
    - all pitches sit on one pentatonic scale per voice, so any two cues played together agree
    - navigation ticks climb in pitch and shorten as you scroll faster, then relax
-   Voices: Aero (default, soft and airy), Melody (a felt piano playing songs one note per move), Music box (warm steel tines).
+   Voices: Aero (default, soft and airy), Melody (a felt piano playing songs one note per move), Music box (warm steel tines);
+   (ShayneVi's fork) and 8-bit, Marimba, Harp, Neon and Bubble. Menu music: also Tide, Dusk, Aurora, Pixel and Zen; boots: also Power On, Orbit and Bloom.
    Menu music (1.77): Drift, Night and Glow, subtle ambient home-screen music under the shelf (ambientStart / ambientStop). */
 window.Sound = (() => {
   let ctx = null, master, lim, verbIn, verbOut, dryBus, theme = 'aero', volume = .7, enabled = true, lastTick = 0, tickRun = 0, tickVar = 0, lastShelf = 0, shelfRun = 0;
@@ -22,6 +23,16 @@ window.Sound = (() => {
     // Music box: small steel tines plucked by a comb. A pure fundamental, a quiet octave and a faint inharmonic
     // shimmer (what makes it sound like metal, not a sine), a soft pluck and a warm room. Nothing buzzy.
     musicbox: { partials: [[1, 1, 1], [2, .16, .5], [3, .04, .3], [5.4, .05, .16], [8.93, .015, .1]], decay: .75, bright: 5200, noise: .04, thump: 1.0, verb: .55, scale: [0, 2, 4, 7, 9], root: 783.99 /* G5 */, wave: 'sine', attack: .002, breath: 0 },
+    // (ShayneVi's fork) five more voices, eight in all. 8-bit: a square-wave blip with no room, like a cartridge menu.
+    chip: { partials: [[1, 1, 1]], decay: .14, bright: 7000, noise: 0, thump: 1.0, verb: .1, scale: [0, 2, 4, 7, 9], root: 1046.5 /* C6 */, wave: 'square', attack: .001, breath: 0 },
+    // Marimba: a struck wooden bar (its strong overtone two octaves up, a dull knock), short and warm
+    marimba: { partials: [[1, 1, 1], [3.93, .22, .22], [9.2, .04, .08]], decay: .38, bright: 4200, noise: .09, thump: 1.06, verb: .3, scale: [0, 2, 4, 7, 9], root: 587.33 /* D5 */, wave: 'sine', attack: .002, breath: 0 },
+    // Harp: a plucked string with its harmonics ringing out in a large hall; moves are single plucks, the rest glissandos
+    harp: { partials: [[1, 1, 1], [2, .5, .62], [3, .22, .45], [4, .1, .34], [5, .05, .25]], decay: .9, bright: 5200, noise: .02, thump: 1.0, verb: .62, scale: [0, 2, 4, 7, 9], root: 659.25 /* E5 */, wave: 'sine', attack: .003, breath: 0 },
+    // Neon: a detuned sawtooth synth in a minor key through a soft filter, synthwave-style
+    neon: { partials: [[1, 1, 1], [1.006, .7, 1], [2, .12, .5]], decay: .26, bright: 2400, noise: 0, thump: 1.0, verb: .48, scale: [0, 3, 5, 7, 10], root: 440 /* A4 */, wave: 'sawtooth', attack: .004, breath: 0 },
+    // Bubble: round water drops that rise in pitch as they pop
+    bubble: { partials: [[1, 1, 1], [2, .06, .4]], decay: .13, bright: 8000, noise: 0, thump: .72, verb: .35, scale: [0, 2, 4, 7, 9], root: 880 /* A5 */, wave: 'sine', attack: .002, breath: 0 },
   };
   const T = () => THEMES[theme] || THEMES.aero;
   // older voices from before 1.28 map onto the three current ones
@@ -213,6 +224,17 @@ window.Sound = (() => {
     keys() { thumpLow(0, .14); [[0, 0], [2, 0], [3, 0], [5, 0], [7, 0]].forEach(([n, o], i) => fm({ freq: deg(n, o), at: .08 + i * .06, dur: 2, vol: .2, ratio: 1, index: 1.8, floor: .2, pan: (i - 2) * .15, verb: .5, detune: 5 }));
       fm({ freq: deg(5, 1), at: .45, dur: 1.8, vol: .16, ratio: 3.5, index: 1.8, verb: .6 }); fm({ freq: deg(7, 1), at: .62, dur: 1.4, vol: .09, ratio: 3.5, index: 1.4, verb: .7, pan: .3 }); },
   };
+  // (ShayneVi's fork) three more boots. Power On: an 8-bit fanfare. Orbit: a synth sweep that opens into a wide chord.
+  // Bloom: a harp glissando landing on a bell chord.
+  BOOTS.poweron = () => { const sq = (n, o, at, d, v) => hit({ freq: deg(n, o), dur: d, vol: v, at, wave: 'square', partials: [[1, 1, 1]], attack: .001, thump: 1, noise: 0, breath: 0, verb: .15, bright: 6000, duck: 0 });
+    [[0, 0, 0], [2, 0, .08], [4, 0, .16], [0, 1, .24]].forEach(([n, o, at]) => sq(n, o, at, .1, .2)); sq(4, 1, .4, .9, .2); sq(0, 1, .4, .9, .16); sq(0, -1, .4, .9, .14); };
+  BOOTS.orbit = () => { air({ dur: 1.4, vol: .08, filter: 'bandpass', freq: 300, sweepTo: 6000, q: 1.2, verb: .6, attack: .9, soft: true });
+    pad({ freqs: [deg(0, -1), deg(2, -1), deg(4, -1)], at: 0, dur: 2.8, vol: .32, from: 150, to: 5000, open: 1.2, attack: .8, hold: 1.5 }); thumpLow(1.15, .22);
+    [[0, 1, .2, 0], [4, 1, .16, -.35], [7, 1, .14, .35]].forEach(([n, o, v, p]) => fm({ freq: deg(n, o), at: 1.15, dur: 2, vol: v, ratio: 2, index: 1.6, pan: p, verb: .7, detune: 7 })); };
+  BOOTS.bloom = () => { const harp = [[1, 1, 1], [2, .5, .62], [3, .22, .45], [4, .1, .34]];
+    for (let i = 0; i < 12; i++) hit({ freq: deg(i - 2), dur: 1.4, vol: .08 + i * .0055, at: i * .045, attack: .003, partials: harp, verb: .7, pan: (i - 6) * .06, noise: 0, breath: 0, duck: 0 });
+    [[5, 1, .16, 0], [7, 1, .1, .3], [3, 1, .1, -.3]].forEach(([n, o, v, p]) => fm({ freq: deg(n, o), at: .62, dur: 2.2, vol: v, ratio: 3.5, index: 1.6, pan: p, verb: .7, detune: 3 }));
+    swell({ notes: [0, 2, 4], octave: -1, dur: 2.2, vol: .1, at: .5, attack: .4 }); };
   let bootPick = 'chime'; // until one of the new ones is picked
   BOOTS.chime = () => bootChime();
   // The (T)rustyShelf boot: one signature you'll know from the first note, the same on every console but played in that
@@ -363,6 +385,16 @@ window.Sound = (() => {
     drift: { name: 'Drift', bpm: 60, bars: 3, prog: [[0, 'maj9'], [5, 'maj9'], [9, 'm9'], [7, 'sus']], pad: 1, glide: 1.6, air: 1, airHz: 900, drone: 0, notes: { p: .09, voice: 'glass', oct: 2, gap: 4.5, vel: .055 } },
     night: { name: 'Night', bpm: 52, bars: 4, prog: [[9, 'm9'], [5, 'maj7'], [0, 'add9'], [7, 'sus']], pad: .9, glide: 2.2, air: .7, airHz: 520, drone: .65, notes: { p: .07, voice: 'ep', oct: 1, gap: 6, vel: .05 } },
     glow:  { name: 'Glow',  bpm: 56, bars: 2, prog: [[0, 'add9'], [4, 'm7'], [5, 'maj7'], [0, 'add9']], pad: .65, glide: 1.2, air: .4, airHz: 1200, drone: .6, notes: null, lead: 'box', rhythms: [6, 4, 7], plan: ['A', '-', 'A2', '-'] },
+    // (ShayneVi's fork) five more, eight in all. Tide: slow and deep, like waves, with a far-off glass note now and then.
+    tide:  { name: 'Tide',  bpm: 50, bars: 4, prog: [[0, 'maj7'], [9, 'm7'], [5, 'maj9'], [7, 'sus']], pad: .85, glide: 2.6, air: 1.2, airHz: 420, drone: .3, notes: { p: .06, voice: 'glass', oct: 2, gap: 7, vel: .05 } },
+    // Dusk: a lo-fi evening, minor chords and a soft electric piano that answers itself
+    dusk:  { name: 'Dusk',  bpm: 58, bars: 2, prog: [[9, 'm9'], [2, 'm7'], [7, 'sus'], [0, 'maj7']], pad: .8, glide: 1.4, air: .5, airHz: 700, drone: .4, notes: { p: .12, voice: 'ep', oct: 1, gap: 3, vel: .05 } },
+    // Aurora: bright suspended chords drifting high, with glittering notes up top
+    aurora: { name: 'Aurora', bpm: 64, bars: 3, prog: [[0, 'sus'], [7, 'add9'], [5, 'sus'], [2, 'm9']], pad: 1.1, glide: 2, air: 1, airHz: 1600, drone: 0, notes: { p: .14, voice: 'glass', oct: 3, gap: 2.5, vel: .035 } },
+    // Pixel: a little square-wave tune over a soft pad, like a cartridge's title screen played quietly
+    pixel: { name: 'Pixel', bpm: 72, bars: 2, prog: [[0, 'add9'], [5, 'maj7'], [9, 'm7'], [7, 'sus']], pad: .7, glide: .8, air: 0, airHz: 1000, drone: .35, notes: null, lead: 'chip', rhythms: [2, 0, 6], plan: ['A', 'A2', '-', 'A'] },
+    // Zen: a low drone and long held chords, a harp string plucked now and then
+    zen:   { name: 'Zen',   bpm: 44, bars: 4, prog: [[0, 'sus'], [5, 'sus'], [0, 'add9'], [7, 'sus']], pad: .5, glide: 3, air: .7, airHz: 300, drone: .55, notes: { p: .05, voice: 'harp', oct: 1, gap: 8, vel: .06 } },
   };
   const OLD_TRACK = { calm: 'drift', lounge: 'night', chime: 'glow' }; // (1.75's tracks: a saved choice still finds its new one)
   // a two-bar phrase's notes: [start, length] in eighths (16 to a phrase)
@@ -397,6 +429,18 @@ window.Sound = (() => {
     const parts = [[1, 1], [2.001, .1], [3.003, .03]], end = t + 7;
     for (const [r, a] of (m.lite ? parts.slice(0, 1) : parts)) { const o = c.createOscillator(), og = c.createGain(); o.frequency.value = f * r; og.gain.value = a; o.connect(og); og.connect(g); o.start(t); o.stop(end); }
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vel, t + .05); g.gain.setTargetAtTime(0, t + .06, 1.6);
+  }
+  // (ShayneVi's fork) a square-wave note, softened (Pixel's tune), and a plucked harp string (Zen's notes)
+  function mChip(m, f, t, vel, pan) {
+    const c = m.c, o = c.createOscillator(), lp = c.createBiquadFilter(), g = c.createGain(), p = c.createStereoPanner(); o.type = 'square'; o.frequency.value = f;
+    lp.type = 'lowpass'; lp.frequency.value = 2600; p.pan.value = pan || 0; o.connect(lp); lp.connect(g); g.connect(p); p.connect(m.bus);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vel * .45, t + .004); g.gain.setTargetAtTime(vel * .25, t + .01, .08); g.gain.setTargetAtTime(0, t + .3, .12); o.start(t); o.stop(t + 1.2);
+  }
+  function mHarp(m, f, t, vel, pan) {
+    const c = m.c, g = c.createGain(), p = c.createStereoPanner(); p.pan.value = pan || 0; g.connect(p); p.connect(m.bus);
+    const parts = [[1, 1], [2, .45], [3, .18]], end = t + 4;
+    for (const [r, a] of (m.lite ? parts.slice(0, 2) : parts)) { const o = c.createOscillator(), og = c.createGain(); o.frequency.value = f * r; og.gain.value = a; o.connect(og); og.connect(g); o.start(t); o.stop(end); }
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vel, t + .003); g.gain.setTargetAtTime(0, t + .01, .9);
   }
   // the drone: a low tone and its octave, breathing in over a few seconds and out at the next chord
   function mDrone(m, f, t, dur, vel) {
@@ -441,7 +485,7 @@ window.Sound = (() => {
     const n = d.notes;
     if (n && t - m.lastNote >= n.gap && m.rng() < n.p) { // one soft note far off: a chord tone, up high
       m.lastNote = t; const pick = () => keys[Math.floor(m.rng() * keys.length)] + 12 * (n.oct - 1), pan = (m.rng() - .5) * .9, vel = n.vel * (.75 + m.rng() * .5);
-      const play = (note, at, v) => { if (n.voice === 'glass') mGlass(m, midi(note), at, v, pan); else mEp(m, midi(note), at, e * 6, v, pan); };
+      const play = (note, at, v) => { if (n.voice === 'glass') mGlass(m, midi(note), at, v, pan); else if (n.voice === 'harp') mHarp(m, midi(note), at, v, pan); else mEp(m, midi(note), at, e * 6, v, pan); };
       play(pick(), t, vel); if (m.rng() < .3) play(pick(), t + e * (1 + Math.floor(m.rng() * 3)), vel * .7); // (now and then a second, a moment later)
     }
     if (d.plan) musLead(m, s, t, keys);
@@ -466,7 +510,7 @@ window.Sound = (() => {
       if (len >= 4 || ps === 0 || k === ph.rhy.length - 1) dg = snap(m, dg, chord);
     }
     ph.notes.push(dg); m.lastDeg = dg;
-    mBell(m, midi(degNote(m, dg)), t, .032 * (.85 + m.rng() * .3), (m.rng() - .5) * .4);
+    (d.lead === 'chip' ? mChip : mBell)(m, midi(degNote(m, dg)), t, .032 * (.85 + m.rng() * .3), (m.rng() - .5) * .4);
   }
   function musMake(c, id, out, seed) {
     const def = TRACKS[id], bus = c.createGain(); bus.connect(out);
@@ -619,7 +663,56 @@ window.Sound = (() => {
     museum() { [0, 2, 4, 7, 9, 11, 9, 7].forEach((n, i) => tine(n, { at: i * .1, dur: 1.2, vol: .18, verb: .7 })); tine(4, { at: .85, dur: 2, vol: .16, verb: .8 }); },
     hold() { tine(9, { dur: .2, vol: .14, fx: false }); },
   };
-  function voiceFor(name) { if (theme === 'melody') return M[name] || A[name] || S[name]; if (theme === 'musicbox') return B[name] || S[name]; return (theme === 'aero' && A[name]) ? A[name] : S[name]; }
+  // ---------------- (ShayneVi's fork) the new voices' own cues ----------------
+  // 8-bit: arpeggios of square blips, like an old console's menu (no room, no air)
+  const blip = (n, o = {}) => hit(Object.assign({ freq: deg(n), dur: .09, verb: .08, attack: .001, noise: 0, breath: 0, duck: .1 }, o, { vol: (o.vol == null ? .2 : o.vol) * 1.6 })); // (levelled against Aero)
+  const C = {
+    tick(o) { const n = walk(o); blip(2 + n, { dur: .05, vol: .16, pan: (Math.random() - .5) * .1 }); },
+    shelf(o) { if (shelfQuick(o)) return; [0, 2, 4].forEach((n, i) => blip(n, { at: i * .045, dur: .07 })); },
+    open() { blip(2, { dur: .05 }); blip(5, { at: .05, dur: .09 }); },
+    back() { blip(5, { dur: .05 }); blip(2, { at: .05, dur: .09 }); },
+    go() { [0, 2, 4, 5, 7, 10].forEach((n, i) => blip(n, { at: i * .05, dur: .08 })); blip(10, { at: .3, dur: .4, vol: .18 }); blip(0, { at: .3, dur: .4, vol: .12, wave: 'triangle', freq: deg(0, -1) }); },
+    flip() { blip(4, { dur: .04, vol: .12 }); blip(1, { at: .04, dur: .05, vol: .12 }); },
+    caseOpen() { blip(7, { dur: .04, vol: .14 }); blip(9, { at: .04, dur: .06, vol: .14 }); },
+    caseClose() { blip(9, { dur: .04, vol: .14 }); blip(7, { at: .04, dur: .06, vol: .14 }); },
+    error() { blip(-3, { dur: .12, vol: .22, bright: 2000 }); blip(-4, { at: .13, dur: .2, vol: .22, bright: 1800 }); },
+    toast() { blip(7, { dur: .06, vol: .14 }); blip(9, { at: .06, dur: .1, vol: .14 }); },
+    unlock() { [0, 2, 4, 7, 9, 7, 9, 12].forEach((n, i) => blip(n, { at: i * .06, dur: .08 })); blip(14, { at: .5, dur: .5, vol: .18 }); },
+    hold() { blip(9, { dur: .03, vol: .1, fx: false }); },
+    boot() { bootSig(); },
+  };
+  // Harp: a pluck per move; opening and going are glissandos up the strings, going back a short run down
+  const pluck = (n, o = {}) => hit(Object.assign({ freq: deg(n), dur: .9, attack: .003, duck: .1 }, o, { vol: (o.vol == null ? .26 : o.vol) * .62 }));
+  const H = {
+    tick(o) { const n = walk(o); pluck(2 + n, { dur: .6, vol: .22, pan: Math.max(-.4, Math.min(.4, n * .08)) }); },
+    shelf(o) { if (shelfQuick(o)) return; [0, 1, 2, 3, 4, 5, 6].forEach((n, i) => pluck(n, { at: i * .035, dur: 1, vol: .14 + i * .01, pan: (i - 3) * .1 })); },
+    open() { [1, 2, 3, 4].forEach((n, i) => pluck(n, { at: i * .04, dur: .8, vol: .18 })); },
+    back() { [4, 3, 2].forEach((n, i) => pluck(n, { at: i * .045, dur: .7, vol: .18, bright: 3800 })); },
+    go() { [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].forEach((n, i) => pluck(n, { at: i * .04, dur: 1.6, vol: .14 + i * .008, pan: (i - 4.5) * .08, verb: .75 })); swell({ notes: [0, 2, 4], octave: -1, dur: 1.6, vol: .1, at: .2, attack: .4 }); },
+    flip() { pluck(-1, { dur: .5, vol: .16 }); },
+    toast() { pluck(7, { dur: 1, vol: .2, verb: .7 }); pluck(9, { at: .08, dur: 1.1, vol: .16, verb: .7 }); },
+    error() { pluck(-2, { dur: .7, vol: .26, bright: 2600 }); pluck(-3, { at: .14, dur: .9, vol: .24, bright: 2400 }); },
+    unlock() { [0, 2, 4, 5, 7, 9, 10, 12].forEach((n, i) => pluck(n, { at: i * .06, dur: 1.4, vol: .18, verb: .8 })); },
+    hold() { pluck(9, { dur: .25, vol: .1, fx: false }); },
+    boot() { bootSig(); },
+  };
+  // Bubble: every cue is drops rising as they pop (a fast upward glide); Play is a stream of them
+  const drop = (n, o = {}) => { const f = deg(n); hit(Object.assign({ freq: f, glide: f * 1.7, glideTime: .06, dur: .12, attack: .002, duck: .08 }, o, { vol: (o.vol == null ? .26 : o.vol) * 1.7 })); };
+  const W = {
+    tick(o) { const n = walk(o); drop(2 + n, { vol: .22, pan: (Math.random() - .5) * .3 }); },
+    shelf(o) { if (shelfQuick(o)) return; drop(0, { vol: .22 }); drop(3, { at: .07, vol: .2, pan: .2 }); drop(5, { at: .13, vol: .18, pan: -.2 }); },
+    open() { drop(2); drop(5, { at: .06 }); },
+    back() { drop(5, { glide: deg(5) * .7 }); drop(2, { at: .06, glide: deg(2) * .7 }); },
+    go() { for (let i = 0; i < 9; i++) drop(i % 5 + Math.floor(i / 5) * 5, { at: i * .045 + Math.random() * .02, vol: .16, pan: (Math.random() - .5) * .8, verb: .55 }); },
+    flip() { drop(1, { vol: .16, glide: deg(1) * .6 }); },
+    error() { drop(-3, { vol: .26, glide: deg(-3) * .6, glideTime: .12, dur: .2 }); drop(-4, { at: .14, vol: .24, glide: deg(-4) * .6, glideTime: .14, dur: .24 }); },
+    toast() { drop(7, { vol: .18 }); drop(9, { at: .06, vol: .14 }); },
+    unlock() { [0, 2, 4, 5, 7, 9].forEach((n, i) => drop(n, { at: i * .06, vol: .18, verb: .6 })); },
+    hold() { drop(9, { vol: .1, fx: false }); },
+    boot() { bootSig(); },
+  };
+  const OWN = { chip: C, harp: H, bubble: W }; // (Marimba and Neon play the shared cues in their own sound)
+  function voiceFor(name) { if (OWN[theme]) return OWN[theme][name] || S[name]; if (theme === 'melody') return M[name] || A[name] || S[name]; if (theme === 'musicbox') return B[name] || S[name]; return (theme === 'aero' && A[name]) ? A[name] : S[name]; }
   function play(name, o) {
     try {
       // Android: a held direction sends a tick every ~45 ms. Play at most one per ~70 ms, and while ticks come close

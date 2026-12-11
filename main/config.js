@@ -109,13 +109,13 @@ function upgrade(cfg) {
     // 1.76: Background → Game artwork became the Artwork theme (and Soft blur the default under every theme, or the Blur theme)
     if (cfg.ui.background === 'art') { cfg.ui.theme = 'artwork'; cfg.ui.background = 'blur'; }
     // 1.75: the ten extra themes (themes-extra.js) on Windows too; 1.76: Artwork and Blur
-    if (!['spectrum', 'classic', 'keys', 'arcade', 'aurora', 'midnight', 'artwork', 'blur', 'cube', 'blueshift', 'swirl', 'pocket', 'oled', 'walnut', 'forest', 'crt', 'vhs', 'synth'].includes(cfg.ui.theme || 'spectrum') && !/^custom-[a-z0-9-]{1,48}$/.test(String(cfg.ui.theme))) cfg.ui.theme = 'spectrum'; // (custom-…: a picture theme from Custom themes\, 1.76; the shelf falls back to Spectrum itself if its folder is gone)
-    if (!['aero', 'melody', 'musicbox'].includes(cfg.ui.soundTheme || 'aero')) cfg.ui.soundTheme = 'aero';
+    if (!['spectrum', 'classic', 'keys', 'arcade', 'aurora', 'midnight', 'artwork', 'blur', 'cube', 'blueshift', 'swirl', 'pocket', 'oled', 'walnut', 'forest', 'crt', 'vhs', 'synth', 'console'].includes(cfg.ui.theme || 'spectrum') && !/^custom-[a-z0-9-]{1,48}$/.test(String(cfg.ui.theme))) cfg.ui.theme = 'spectrum'; // (custom-…: a picture theme from Custom themes\, 1.76; the shelf falls back to Spectrum itself if its folder is gone)
+    if (!['aero', 'melody', 'musicbox', 'chip', 'marimba', 'harp', 'neon', 'bubble'].includes(cfg.ui.soundTheme || 'aero')) cfg.ui.soundTheme = 'aero'; // (ShayneVi's fork: five more voices)
     // 1.77: the ambient tracks (Drift / Night / Glow) took over from Calm / Lounge / Chime. (1.82: new installs start with
     // the music off; a saved config always has ui.music, so existing choices are kept)
     const MU = { calm: 'drift', lounge: 'night', chime: 'glow' }; if (MU[cfg.ui.music]) cfg.ui.music = MU[cfg.ui.music];
-    if (!['drift', 'night', 'glow', 'own', 'off'].includes(cfg.ui.music || 'drift')) cfg.ui.music = 'drift'; // ('own': your own files, main/music.js)
-    if (!['chime', 'crystal', 'pulse', 'horizon', 'keys'].includes(cfg.ui.bootSound || 'chime')) cfg.ui.bootSound = 'chime';
+    if (!['drift', 'night', 'glow', 'tide', 'dusk', 'aurora', 'pixel', 'zen', 'own', 'off'].includes(cfg.ui.music || 'drift')) cfg.ui.music = 'drift'; // ('own': your own files, main/music.js)
+    if (!['chime', 'crystal', 'pulse', 'horizon', 'keys', 'poweron', 'orbit', 'bloom'].includes(cfg.ui.bootSound || 'chime')) cfg.ui.bootSound = 'chime';
     if (typeof cfg.ui.discordPresence !== 'boolean') cfg.ui.discordPresence = false; cfg.ui.discordAppId = String(cfg.ui.discordAppId || '').replace(/\D/g, '').slice(0, 25); // (Discord Rich Presence: main/presence.js)
     if (!['en', 'pt'].includes(cfg.ui.language)) cfg.ui.language = 'en'; // ((T)rustyShelf) English, or Português (Brasil) (renderer/i18n.js, shared/i18n-main.js)
   }

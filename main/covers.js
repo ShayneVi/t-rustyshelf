@@ -20,6 +20,8 @@ const LIBRETRO = { gc: 'Nintendo - GameCube', wii: 'Nintendo - Wii', psp: 'Sony 
 const LAUNCHBOX = { gc: 'Nintendo GameCube', wii: 'Nintendo Wii', psp: 'Sony PSP', psvita: 'Sony Playstation Vita', wiiu: 'Nintendo Wii U', sw: 'Nintendo Switch', sw2: 'Nintendo Switch 2', ps3: 'Sony Playstation 3', ps4: 'Sony Playstation 4', ps5: 'Sony Playstation 5', ps2: 'Sony Playstation 2', x360: 'Microsoft Xbox 360', xbox: 'Microsoft Xbox', n3ds: 'Nintendo 3DS',
   // (beta.6) the retro shelves: LaunchBox's own platform names (the index rebuilds once to take them in)
   psx: 'Sony Playstation', nes: 'Nintendo Entertainment System', snes: 'Super Nintendo Entertainment System', n64: 'Nintendo 64', gb: 'Nintendo Game Boy', gbc: 'Nintendo Game Boy Color', gba: 'Nintendo Game Boy Advance', nds: 'Nintendo DS', megadrive: 'Sega Genesis', mastersystem: 'Sega Master System', gamegear: 'Sega Game Gear', dreamcast: 'Sega Dreamcast', saturn: 'Sega Saturn', pcengine: 'NEC TurboGrafx-16', neogeo: 'SNK Neo Geo AES', arcade: 'Arcade', segacd: 'Sega CD', sega32x: 'Sega 32X', atari2600: 'Atari 2600', atarilynx: 'Atari Lynx', wonderswan: 'WonderSwan', dos: 'MS-DOS', ngp: 'SNK Neo Geo Pocket', ngpc: 'SNK Neo Geo Pocket Color', gamecom: 'Tiger Game.com' };
+// (ShayneVi's fork) RetroBat's systems: their libretro-thumbnails and LaunchBox platform names (renderer/systems-more.js)
+for (const r of require('../renderer/systems-more.js')) { if (r.lr && !LIBRETRO[r.id]) LIBRETRO[r.id] = r.lr; if (r.lb && !LAUNCHBOX[r.id]) LAUNCHBOX[r.id] = r.lb; }
 const IDX_V = 8; // 8: full box wraps (Box - Full) indexed too, to cut spines from
 const LB_ZIP = 'https://gamesdb.launchbox-app.com/Metadata.zip';
 const LB_IMG = 'https://images.launchbox-app.com/';
